@@ -455,6 +455,7 @@ sig_session *sig_store_get(sig_store *st, const char *user, uint32_t device, int
 {
     uint32_t i, idx = 0, best = 0xffffffffu;
     for (i = 0; i < st->n; i++) if (st->e[i].device == device && st->e[i].lid == (lid ? 1 : 0) && user_eq(st->e[i].user, user)) { st->e[i].stamp = ++st->stamp; return &st->e[i].s; }
+    for (i = 0; i < st->n; i++) if (st->e[i].device == device && st->e[i].lid != (lid ? 1 : 0) && st->e[i].alt[0] && user_eq(st->e[i].alt, user)) { st->e[i].stamp = ++st->stamp; return &st->e[i].s; }   /* by the other address */
     if (!create) return 0;
     if (st->n < SIG_STORE_MAX) idx = st->n++;
     else for (i = 0; i < st->n; i++) if (st->e[i].stamp < best) { best = st->e[i].stamp; idx = i; }
@@ -462,6 +463,26 @@ sig_session *sig_store_get(sig_store *st, const char *user, uint32_t device, int
     for (i = 0; i < SIG_USER_MAX - 1 && user[i]; i++) st->e[idx].user[i] = user[i];
     st->e[idx].device = device; st->e[idx].lid = lid ? 1 : 0; st->e[idx].stamp = ++st->stamp;
     return &st->e[idx].s;
+}
+
+const sig_entry *sig_store_entry(const sig_store *st, const sig_session *s)
+{
+    uint32_t i;
+    for (i = 0; i < st->n; i++) if (&st->e[i].s == s) return &st->e[i];
+    return 0;
+}
+
+static void user_cp(char *dst, const char *src) { uint32_t i; for (i = 0; i < SIG_USER_MAX - 1 && src[i]; i++) dst[i] = src[i]; dst[i] = 0; }
+
+void sig_store_addresses(sig_store *st, sig_session *s, const char *number, const char *lid)
+{
+    sig_entry *e = (sig_entry *)sig_store_entry(st, s); uint32_t i; int taken = 0;
+    if (!e) return;
+    if (number && number[0]) {
+        for (i = 0; i < st->n; i++) if (&st->e[i] != e && st->e[i].device == e->device && !st->e[i].lid && user_eq(st->e[i].user, number)) taken = 1;
+        if (!taken) { if (e->lid) { user_cp(e->alt, e->user); } user_cp(e->user, number); e->lid = 0; }
+    }
+    if (lid && lid[0]) { if (e->lid) { if (!user_eq(e->user, lid) && number && number[0] && taken) user_cp(e->alt, number); } else user_cp(e->alt, lid); }
 }
 
 void sig_store_drop(sig_store *st, const sig_session *s)
@@ -503,16 +524,18 @@ static int read_state(sig_rcur *c, sig_state *s)
     return s->valid <= 1 && s->has_pending <= 1 && s->n_recv <= SIG_RECV_CHAINS && s->n_skipped <= SIG_SKIPPED;
 }
 
-uint32_t sig_store_write(uint8_t *out, uint32_t cap, const sig_store *st)
+uint32_t sig_store_write(uint8_t *out, uint32_t cap, const sig_store *st) { return sig_store_write_version(out, cap, st, 2); }
+uint32_t sig_store_write_version(uint8_t *out, uint32_t cap, const sig_store *st, int version)
 {
-    sig_wcur c; uint32_t i, size = SIG_STORE_SIZE(st->n);
-    if (st->n > SIG_STORE_MAX || cap < size) return 0;
+    sig_wcur c; uint32_t i, size = version == 1 ? SIG_STORE_SIZE_V1(st->n) : SIG_STORE_SIZE(st->n);
+    if (st->n > SIG_STORE_MAX || cap < size || version < 1 || version > 2) return 0;
     c.p = out; c.o = 0;
-    w8(&c, 1); w32(&c, st->n); w32(&c, st->stamp);
+    w8(&c, (uint32_t)version); w32(&c, st->n); w32(&c, st->stamp);
     for (i = 0; i < st->n; i++) {
         const sig_entry *e = &st->e[i];
         wb(&c, (const uint8_t *)e->user, SIG_USER_MAX); w32(&c, e->device); w8(&c, e->lid); w32(&c, e->stamp);
         write_state(&c, &e->s.cur); write_state(&c, &e->s.prev); w8(&c, e->s.has_prev);
+        if (version == 2) wb(&c, (const uint8_t *)e->alt, SIG_USER_MAX);
     }
     if (c.o != size - 32) return 0;
     sha256(out + c.o, out, c.o);
@@ -523,9 +546,9 @@ int sig_store_read(sig_store *st, const uint8_t *in, uint32_t len)
 {
     sig_rcur c; uint8_t h[32]; uint32_t i, n;
     sig_store_init(st);
-    if (len < SIG_STORE_SIZE(0) || in[0] != 1) return 0;
+    if (len < SIG_STORE_SIZE_V1(0) || (in[0] != 1 && in[0] != 2)) return 0;
     n = sig_rd32(in + 1);
-    if (n > SIG_STORE_MAX || len != SIG_STORE_SIZE(n)) return 0;
+    if (n > SIG_STORE_MAX || len != (in[0] == 1 ? SIG_STORE_SIZE_V1(n) : SIG_STORE_SIZE(n))) return 0;
     sha256(h, in, len - 32);
     if (!ct_eq(h, in + len - 32, 32)) return 0;
     c.p = in; c.o = 1; st->n = r32(&c); st->stamp = r32(&c);
@@ -534,6 +557,7 @@ int sig_store_read(sig_store *st, const uint8_t *in, uint32_t len)
         rb(&c, (uint8_t *)e->user, SIG_USER_MAX); e->user[SIG_USER_MAX - 1] = 0; e->device = r32(&c); e->lid = (uint8_t)r8(&c); e->stamp = r32(&c);
         if (!read_state(&c, &e->s.cur) || !read_state(&c, &e->s.prev)) { sig_store_init(st); return 0; }
         e->s.has_prev = (uint8_t)r8(&c);
+        if (in[0] == 2) { rb(&c, (uint8_t *)e->alt, SIG_USER_MAX); e->alt[SIG_USER_MAX - 1] = 0; }   /* version 1: alt stays empty */
         if (e->s.has_prev > 1 || e->lid > 1) { sig_store_init(st); return 0; }
     }
     return c.o == len - 32;

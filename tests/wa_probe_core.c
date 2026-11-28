@@ -1167,7 +1167,12 @@ static int handle_message(const wab_node *n)
     if (alt && (!s || (!sig_session_knows(s, is_pk, enc->val.str.p, elen) && (sig_session_knows(alt, is_pk, enc->val.str.p, elen) || sig_session_pending(alt))))) {
         second = s; s = alt; via_alt = 1;              /* the other address first */
     } else second = alt;
-    if (!s && is_pk) s = sig_store_get(io->sessions, user, from->jid.device, lid, 1);
+    if (!s && is_pk) {
+        /* a new session is keyed by the device's phone number when it is known (a LID sender with sender_pn), so the chat
+           interface sees one address per device; the LID becomes the entry's alt address below */
+        if (lid && alt_user[0] && !alt_lid) s = sig_store_get(io->sessions, alt_user, from->jid.device, 0, 1);
+        else s = sig_store_get(io->sessions, user, from->jid.device, lid, 1);
+    }
     if (!s) { wa_fmt(line, sizeof line, "msg: message %s from %s:%u is a plain msg but we have no session with that device: acknowledged, lost", attr_cstr(n, "id", idb, sizeof idb), user, (uint32_t)from->jid.device); logl(line); io->msgs_failed++; return send_ack(n); }
     wa_fmt(line, sizeof line, "msg: message %s from %s:%u@%s, <enc type=%s v=%s> %u bytes%s%s%s%s", attr_cstr(n, "id", idb, sizeof idb), user, (uint32_t)from->jid.device, lid ? "lid" : WA_SERVER_JID,
            is_pk ? "pkmsg" : "msg", attr_cstr(enc, "v", ty, sizeof ty), elen, wab_get_attr(n, "offline") ? " (waited on the server while we were offline)" : "", sig_session_has_state(s) ? "" : " (new session: X3DH as responder)",
@@ -1207,15 +1212,21 @@ static int handle_message(const wab_node *n)
                    alt_user, (uint32_t)from->jid.device, alt_lid ? "lid" : WA_SERVER_JID, alt_lid ? "LID" : "number"); logl(line);
         }
     }
+    /* both addresses of the device, when known, go to its entry: the number is the key, the LID the alt address */
+    { const sig_entry *e0 = sig_store_entry(io->sessions, s);
+      if (alt_user[0] || (e0 && e0->alt[0] == 0 && e0->lid == (uint8_t)lid)) {
+          const char *num = lid ? (alt_user[0] && !alt_lid ? alt_user : 0) : user, *lidu = lid ? user : (alt_user[0] && alt_lid ? alt_user : 0);
+          sig_store_addresses(io->sessions, s, num, lidu);
+      } }
     if (structural) save_sessions(); else sessions_dirty = 1;
     if (used) { wa_fmt(line, sizeof line, "msg: one-time prekey %u consumed, %u left in the record", used, io->prekeys ? io->prekeys->n : 0u); logl(line); if (io->save_prekeys) io->save_prekeys(io->ctx); }
     if (!wa_unpad(msg_plain, &plen)) { logl("msg: decrypted, but the WhatsApp padding is invalid: acknowledged"); io->msgs_failed++; return send_ack(n); }
     {
         char text[200], fromstr[48];
         int have = message_text(msg_plain, plen, text, sizeof text, 0);
-        /* the chat interface and the console know the device by its phone number: a message from the LID is reported
-           under the number when the credentials or the stanza pair the two (the self chat: our own number) */
-        if (lid && alt_user[0] && !alt_lid) { rep_user = alt_user; rep_lid = 0; }
+        /* the chat interface and the console know the device by its entry's address (the phone number when known): a
+           message from the LID is reported under the number when the credentials or the stanza pair the two */
+        { const sig_entry *e = sig_store_entry(io->sessions, s); if (e) { rep_user = e->user; rep_lid = e->lid; } }
         wa_fmt(fromstr, sizeof fromstr, "%s:%u", rep_user, (uint32_t)from->jid.device);
         wa_fmt(line, sizeof line, "msg: %s in %T s (%u bytes plaintext): %s%s%s", have ? "TEXT" : "decrypted", io->d_decrypt, plen, have ? "\"" : "", text, have ? "\"" : ""); logl(line);
         if (have && io->chat_recv) io->chat_recv(io->ctx, fromstr, text);

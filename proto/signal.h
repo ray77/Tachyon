@@ -121,12 +121,16 @@ int  sig_decrypt(sig_session *s, const sig_local *me, int is_pkmsg, const uint8_
 int  sig_decrypt_inplace(sig_session *s, const sig_local *me, int is_pkmsg, uint8_t *in, uint32_t len, uint8_t **pt, uint32_t *ptlen, uint32_t *used_opk_id);
 
 /* ---- the store: one session per remote device, serialised as one record with SHA-256 ------------------- */
-typedef struct sig_entry { char user[SIG_USER_MAX]; uint32_t device; uint8_t lid; uint32_t stamp; sig_session s; } sig_entry;
+/* alt: the device's other address (its LID when user is a phone number, its number when user is a LID), empty = unknown.
+ * One device has one entry; sig_store_get finds it by either address. The number is the canonical key when known. */
+typedef struct sig_entry { char user[SIG_USER_MAX]; uint32_t device; uint8_t lid; uint32_t stamp; sig_session s; char alt[SIG_USER_MAX]; } sig_entry;
 typedef struct sig_store { uint32_t n, stamp; sig_entry e[SIG_STORE_MAX]; } sig_store;
 
 #define SIG_STATE_SIZE   (2u + 64u + 8u + 32u + 96u + 8u + 4u + SIG_RECV_CHAINS * 68u + 4u + SIG_SKIPPED * 116u + 8u + 32u + 32u)
 #define SIG_SESSION_SIZE (2u * SIG_STATE_SIZE + 1u)
-#define SIG_ENTRY_SIZE   (SIG_USER_MAX + 4u + 1u + 4u + SIG_SESSION_SIZE)
+#define SIG_ENTRY_SIZE_V1 (SIG_USER_MAX + 4u + 1u + 4u + SIG_SESSION_SIZE)          /* record version 1: no alt address */
+#define SIG_ENTRY_SIZE   (SIG_ENTRY_SIZE_V1 + SIG_USER_MAX)                          /* version 2: + alt */
+#define SIG_STORE_SIZE_V1(n) (1u + 4u + 4u + (n) * SIG_ENTRY_SIZE_V1 + 32u)
 #define SIG_STORE_SIZE(n) (1u + 4u + 4u + (n) * SIG_ENTRY_SIZE + 32u)
 #define SIG_STORE_MAX_SIZE SIG_STORE_SIZE(SIG_STORE_MAX)
 
@@ -134,7 +138,12 @@ void         sig_store_init(sig_store *st);
 /* the session of user:device (lid = 1 for @lid users); create = 1 makes an empty one, evicting the least recently used */
 sig_session *sig_store_get(sig_store *st, const char *user, uint32_t device, int lid, int create);
 void         sig_store_drop(sig_store *st, const sig_session *s);                /* removes the entry holding s (a pointer from sig_store_get) */
-uint32_t     sig_store_write(uint8_t *out, uint32_t cap, const sig_store *st);   /* bytes, 0 = does not fit */
-int          sig_store_read(sig_store *st, const uint8_t *in, uint32_t len);     /* 1 = version, size and checksum ok */
+const sig_entry *sig_store_entry(const sig_store *st, const sig_session *s);     /* the entry holding s, or 0 */
+/* both addresses of the device whose session is s become known: the entry moves under the number (if that key is free)
+ * and keeps the LID as alt; either may be 0 / empty for "unknown" */
+void         sig_store_addresses(sig_store *st, sig_session *s, const char *number, const char *lid);
+uint32_t     sig_store_write_version(uint8_t *out, uint32_t cap, const sig_store *st, int version);   /* 1 (no alt) or 2 */
+uint32_t     sig_store_write(uint8_t *out, uint32_t cap, const sig_store *st);   /* bytes, 0 = does not fit (version 2) */
+int          sig_store_read(sig_store *st, const uint8_t *in, uint32_t len);     /* 1 = version (1 or 2), size and checksum ok */
 
 #endif

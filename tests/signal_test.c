@@ -279,8 +279,22 @@ int main(int argc, char **argv)
         *sig_store_get(&store, "4917612345678", 0, 0, 0) = alice; *sig_store_get(&store, "123456789012345", 0, 1, 1) = bob;
         check(store.n == 2, "store: both entries again for the record tests");
     }
+    {   /* the other address of a device: lookup by either, record version 2 carries it, version 1 (the A500's files before
+           2026-11-28 evening) still reads with alt empty; a LID-keyed entry moves under the number once that is known */
+        sig_session *num = sig_store_get(&store, "4917612345678", 0, 0, 0); const sig_entry *e; static sig_store s3; uint32_t m;
+        sig_store_addresses(&store, num, "4917612345678", "555000111222333");
+        e = sig_store_entry(&store, num);
+        check(e && strcmp(e->alt, "555000111222333") == 0 && e->lid == 0 && strcmp(e->user, "4917612345678") == 0, "addresses: the LID became the number entry's alt address");
+        check(sig_store_get(&store, "555000111222333", 0, 1, 0) == num && sig_store_get(&store, "555000111222333", 0, 0, 0) == 0, "store: found by the alt address (LID), not by the LID as a number");
+        m = sig_store_write_version(rec, sizeof rec, &store, 1);
+        check(m == SIG_STORE_SIZE_V1(2) && sig_store_read(&s3, rec, m) && s3.e[0].alt[0] == 0 && strcmp(s3.e[0].user, "4917612345678") == 0 && memcmp(&s3.e[0].s, &store.e[0].s, sizeof store.e[0].s) == 0, "store: a version-1 record reads back, alt empty");
+        sig_store_addresses(&s3, &s3.e[1].s, "4915550001112", 0);
+        check(!s3.e[1].lid && strcmp(s3.e[1].user, "4915550001112") == 0 && strcmp(s3.e[1].alt, "123456789012345") == 0 && sig_store_get(&s3, "123456789012345", 0, 1, 0) == &s3.e[1].s, "addresses: a LID-keyed entry moves under the number, the LID stays as alt");
+        sig_store_addresses(&s3, &s3.e[1].s, "4917612345678", 0);
+        check(strcmp(s3.e[1].user, "4915550001112") == 0, "addresses: a number already keying another entry of the device is not taken");
+    }
     n = sig_store_write(rec, sizeof rec, &store);
-    check(n == SIG_STORE_SIZE(2) && n == 1 + 8 + 2 * SIG_ENTRY_SIZE + 32, "store: record written");
+    check(n == SIG_STORE_SIZE(2) && n == 1 + 8 + 2 * SIG_ENTRY_SIZE + 32, "store: record written (version 2)");
     printf("      store record: %u bytes for 2 sessions, %u max (%u per session)\n", n, (unsigned)SIG_STORE_MAX_SIZE, (unsigned)SIG_ENTRY_SIZE);
     check(sig_store_read(&store2, rec, n) && memcmp(&store2, &store, sizeof store) == 0, "store: round trip bit-identical");
     rejected = 0;

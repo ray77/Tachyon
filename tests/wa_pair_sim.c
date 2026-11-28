@@ -549,7 +549,10 @@ int main(int argc, char **argv)
         CHECK(recv_n == 2 && strcmp(recv_text[0], "Antwort vom Telefon: hallo Amiga!") == 0 && strcmp(recv_text[1], "zweite Nachricht, gleiche Sitzung \xe4\xf6\xfc") == 0);   /* UTF-8 -> Latin-1 for the console */
         CHECK(wa_prekeys_find(&prekeys, 5) == 0 && prekeys.n == 9);          /* the one-time prekey is gone; 3 + 3 uploaded + 3 refilled remain */
         CHECK(sessions.n == 1 && sessions_saved >= 3 && stanza_acks == 4);   /* no ack for decrypted messages: receipts only (+ the status broadcast, the encrypt notification) */
-        CHECK(sig_store_get(&sessions, "4917612345678", 0, 0, 0) != 0 && sig_store_get(&sessions, "123456789012345", 0, 1, 0) == 0);   /* the LID message decrypted in the session under the number; no second entry */
+        {   /* the LID message decrypted in the session under the number; no second entry, the LID is the entry's alt address */
+            sig_session *num = sig_store_get(&sessions, "4917612345678", 0, 0, 0); const sig_entry *e = num ? sig_store_entry(&sessions, num) : 0;
+            CHECK(num && sig_store_get(&sessions, "123456789012345", 0, 1, 0) == num && e && strcmp(e->alt, "123456789012345") == 0 && e->lid == 0);
+        }
         /* what the chat interface saw: both texts as UTF-8 with the pushname and the stanza's time, our message with its id,
          * the server's ack as SENT, the connection's states, the server clock from <success t> and the stanzas */
         CHECK(txt_n == 2 && strcmp(txt_user, "4917612345678") == 0 && txt_dev == 0 && txt_lid == 0 && strcmp(txt_name, "Telefon") == 0 && txt_ts == 1764300010);
