@@ -177,6 +177,7 @@ int main(int argc, char **argv)
     CHECK(row_has(22, 225, 57, "Nachricht schreiben"), "placeholder in the input box when the list has focus: '%s'", row_text(22, 225, 57));
 
     /* ---- typing with umlauts, editing ---- */
+    gui_fade_tick(0); CHECK(gui_fade_level() == 0 && scr_host_pen(12) == 0x123, "no cursor while the list has focus (level %d)", gui_fade_level());
     act = key(9);                                    /* Tab: focus input */
     CHECK(act == GUI_ACT_NONE && gui_focus() == 1, "Tab focuses the input");
     type_text("Gr\xFC\xDF" "e vom Amiga");
@@ -187,8 +188,23 @@ int main(int argc, char **argv)
     gui_redraw_dirty();
     shot("typing");
     CHECK(row_has(23, 225, 55, "Gr\xFC\xDF" "e vom 68000-Amiga!"), "input line: '%s'", row_text(23, 225, 55));
+    /* ---- the fading cursor: palette animation on pen 12, the cell itself is painted once ---- */
+    {
+        int fg = -1, bg = -1, ch = scr_host_cell(23 + 22, 225, &fg, &bg);
+        CHECK(ch == ' ' && bg == 12, "cursor cell after the text: blank on pen 12 (ch %d, fg %d, bg %d)", ch, fg, bg);
+        gui_fade_tick(0);
+        CHECK(scr_host_pen(12) == 0xEEE && gui_fade_level() == 16, "after a key the cursor is bright: pen 12 = %03X", scr_host_pen(12));
+        gui_fade_tick(200);  CHECK(gui_fade_level() == 16, "still bright at 200 ms (level %d)", gui_fade_level());
+        gui_fade_tick(600);  CHECK(gui_fade_level() == 8 && scr_host_pen(12) == 0x889, "half way down at 600 ms (level %d, pen %03X)", gui_fade_level(), scr_host_pen(12));
+        gui_fade_tick(1000); CHECK(gui_fade_level() == 0 && scr_host_pen(12) == 0x123, "dark at 1000 ms: pen 12 = %03X", scr_host_pen(12));
+        gui_fade_tick(1200); CHECK(gui_fade_level() == 0, "still dark at 1200 ms (level %d)", gui_fade_level());
+        gui_fade_tick(1600); CHECK(gui_fade_level() == 8, "half way up at 1600 ms (level %d)", gui_fade_level());
+        gui_fade_tick(2000); CHECK(gui_fade_level() == 16, "bright again at 2000 ms (level %d)", gui_fade_level());
+        CHECK(gui_redraw_dirty() == 0, "the fade paints no cell row");
+    }
     key(8);                                          /* backspace */
     key(SCR_KEY_RAW | 0x51);                         /* F2: overwrite */
+    gui_fade_tick(2100); CHECK(scr_host_pen(12) == 0xED5, "overwrite mode: the cursor fades to yellow (pen 12 = %03X)", scr_host_pen(12));
     skey(SCR_KEY_RAW | SCR_KEY_LEFT);                /* home */
     type_text("gr");
     key(SCR_KEY_RAW | 0x51);                         /* insert again */

@@ -43,6 +43,8 @@ int scr_open(void)
 
 void scr_close(void) { host_open = 0; }
 void scr_set_palette(const UWORD *rgb4, int count) { int i; if (count > 16) count = 16; for (i = 0; i < count; i++) host_palette[i] = rgb4[i]; }
+void scr_set_pen(int pen, UWORD rgb4) { if (pen >= 0 && pen < 16) host_palette[pen] = rgb4; }
+UWORD scr_host_pen(int pen) { return pen >= 0 && pen < 16 ? host_palette[pen] : 0; }
 
 static void host_set(int x, int y, int pen)
 {

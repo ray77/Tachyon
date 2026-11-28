@@ -12,6 +12,7 @@
 
 int  scr_host_write_ppm(const char *path);                 /* P6, one pixel per plane pixel (640x256) */
 int  scr_host_pixel(int x, int y);                         /* pen 0..15 or -1 */
+UWORD scr_host_pen(int pen);                               /* the palette entry 0x0RGB (scr_set_palette / scr_set_pen) */
 /* the cell at column col (8 px) and pixel row y: fills fg and bg and returns the character whose glyph matches,
  * ' ' for a uniform cell, -1 if the cell is no single glyph on a single background */
 int  scr_host_cell(int col, int y, int *fg, int *bg);

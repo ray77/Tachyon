@@ -116,5 +116,10 @@ int   gui_latin1_to_utf8(const UBYTE *s, int n, char *out, int cap);    /* retur
 int   gui_emoji_index(ULONG cp);                             /* glyph index or -1 */
 /* a line sink for one-off diagnostics ("emoji: unknown U+1F9A9", once per code point and run); NULL = silent */
 void  gui_set_log(void (*fn)(const char *line));
+/* the input cursor fades in and out by palette animation (pen 12 only, no bitplane writes): call this from the idle
+ * loop every ~25-50 ms with a millisecond clock; one scr_set_pen when the level changes. Ramp 16 steps up in 0.8 s,
+ * 0.2 s bright, 16 steps down in 0.8 s, 0.2 s dark; a key restarts at bright. Off (dark) while the list has focus. */
+void  gui_fade_tick(ULONG ms);
+int   gui_fade_level(void);                                  /* current ramp level 0..16 (tests) */
 
 #endif

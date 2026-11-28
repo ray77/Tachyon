@@ -61,6 +61,7 @@ struct Screen; struct Window; struct RastPort;
 int  scr_open(void);                                   /* libraries, screen, window, font, palette, console.device */
 void scr_close(void);                                  /* everything in reverse; safe after a failed scr_open */
 void scr_set_palette(const UWORD *rgb4, int count);    /* count <= 16 entries 0x0RGB */
+void scr_set_pen(int pen, UWORD rgb4);                 /* one entry (SetRGB4); palette animation, e.g. the fading cursor */
 
 void scr_clear(int pen);
 void scr_fill(int x, int y, int w, int h, int pen);    /* clipped to the screen; w, h <= 0 draw nothing */

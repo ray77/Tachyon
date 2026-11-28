@@ -133,6 +133,12 @@ void scr_set_palette(const UWORD *rgb4, int count)
     __gfx_LoadRGB4(Gfx, &scr_scr->ViewPort, rgb4, count);
 }
 
+void scr_set_pen(int pen, UWORD rgb4)
+{
+    if (!scr_scr || pen < 0 || pen > 15) return;
+    __gfx_SetRGB4(Gfx, &scr_scr->ViewPort, pen, (rgb4 >> 8) & 15, (rgb4 >> 4) & 15, rgb4 & 15);
+}
+
 struct Screen   *scr_screen(void)   { return scr_scr; }
 struct Window   *scr_window(void)   { return scr_win; }
 struct RastPort *scr_rastport(void) { return scr_rp; }

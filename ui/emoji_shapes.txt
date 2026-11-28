@@ -1,6 +1,6 @@
 # Tachyon - hand-drawn 16x8 emoji that are not faces (the faces come from ui/emoji_pens.txt). Same format: one
 # [name] per glyph, then 8 rows of 16 pens (hex pen 0-f of the GUI palette, "." = bubble background). Pens used:
-# a yellow, 9 red, 3 green, b blue, 2 white, 6 light grey, 7 grey, c dark (0x234), 0 black. Drawn without a dark
+# a yellow, 9 red, 3 green, b blue, 2 white, 6 light grey, 7 grey, 5 dark (0x223), 0 black (pen c is the animated cursor pen, never here). Drawn without a dark
 # outline (the user's choice 2026-11-28). Square on the 1:2 hires pixel. tools/emoji16_gen.py reads this file.
 [unknown]
 ....aaaaaaaa....
@@ -168,8 +168,8 @@ aaaaaaaaaaaaaa..
 .....2..2..2....
 ......2..2..2...
 ...222222222....
-...2cccccc2.66..
-...2cccccc2.6.6.
+...25555552.66..
+...25555552.6.6.
 ...22222222.66..
 ....222222......
 ..666666666666..

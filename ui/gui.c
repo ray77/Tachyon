@@ -67,14 +67,15 @@
 #define P_RED    9
 #define P_YELLOW 10
 #define P_BLUE   11                 /* read ticks */
-#define P_SEL    12                 /* selected chat, help box */
+#define P_SEL    5                  /* selected chat, help box: shares the header's pen since 2026-11-28 (0x234 -> 0x223) */
+#define P_CURSOR 12                 /* input cursor block; the only animated pen (gui_fade_tick) */
 #define P_AA_OWN 13                 /* antialias pixel between own bubble and background (was orange, unused) */
 #define P_IN     14                 /* incoming bubble (gui_set_incoming_look) */
 #define P_INPUT  15                 /* input box */
 
 static UWORD gui_palette[16] = {    /* entry P_IN is runtime-settable */
     0x000, 0x011, 0xEEE, 0x2D6, 0x054, 0x223, 0xACB, 0x89A,
-    0x112, 0xE55, 0xED5, 0x5BE, 0x234, 0x033, 0x335, 0x123   /* 14: incoming bubble 0x335 (user's pick 2026-11-28, was 0x223 = header) */
+    0x112, 0xE55, 0xED5, 0x5BE, 0x123, 0x033, 0x335, 0x123   /* 12: cursor, starts dark = input box; 14: incoming bubble 0x335 (user's pick 2026-11-28) */
 };
 
 /* ---- model ---------------------------------------------------------------------------------------------- */
@@ -123,6 +124,15 @@ static ULONG  today_day;            /* days since 1970 of "today" in local time,
 static int    text_mode = GUI_TEXT_FAST, scroll_mode = GUI_SCROLL_BLIT, last_scrolled;
 static int    focus;                /* 0 list, 1 input */
 static int    help_open, help_dirty, esc_armed, insert_mode = 1;
+#define FADE_STEPS  16              /* cursor fade (gui_fade_tick): ramp steps, ms up / bright / down / dark */
+#define FADE_UP     800UL
+#define FADE_HOLD   200UL
+#define FADE_DOWN   800UL
+#define FADE_REST   200UL
+#define FADE_PERIOD (FADE_UP + FADE_HOLD + FADE_DOWN + FADE_REST)
+static ULONG  fade_phase = FADE_UP, fade_last_ms;
+static UWORD  fade_rgb = 0x123;
+static int    fade_level;
 static int    wipe_ask;             /* the help shows "Alle Chats l\xF6schen? ... J = ja" and waits for the answer */
 static int    hdr_dirty, list_dirty_all, conv_dirty, input_dirty, status_dirty;
 static int    conv_full;            /* the conversation needs a full layout (status/day/scroll changed, rows dropped) */
@@ -1090,8 +1100,8 @@ static void draw_input(void)
             int idx = input_win + row * INPUT_COLS + k, c = INPUT_COL + k;
             if (idx < input_len) cells_put1(c, input[idx], P_WHITE, P_INPUT);
             if (idx == cursor && focus == 1) {
-                if (insert_mode) { cell_fg[c] = P_INPUT; cell_bg[c] = P_WHITE; if (idx >= input_len) cell_ch[c] = ' '; }
-                else { cell_fg[c] = P_BLACK; cell_bg[c] = P_YELLOW; if (idx >= input_len) cell_ch[c] = ' '; }
+                cell_fg[c] = insert_mode ? P_INPUT : P_BLACK; cell_bg[c] = P_CURSOR;        /* the block fades by palette (gui_fade_tick) */
+                if (idx >= input_len) cell_ch[c] = ' ';
             }
         }
         if (row == 0 && input_win > 0) cells_put1(CONV_COL, '<', P_GREY, P_INPUT);
@@ -1335,6 +1345,7 @@ int gui_pump(LONG key)
     int shift = (qual & SCR_QUAL_SHIFT) != 0, amiga = (qual & SCR_QUAL_AMIGA) != 0;
     action_chat = -1;
     if (key == SCR_KEY_TIMEOUT) return GUI_ACT_NONE;
+    fade_phase = FADE_UP;                                                          /* a key: cursor fully on, then it fades */
     if (help_open) {                                                               /* the help swallows every key; L (or a click on its last line) asks "Alle Chats l\xF6schen?", J wipes */
         if (wipe_ask) { help_close(); return (key == 'j' || key == 'J') ? GUI_ACT_WIPE_HISTORY : GUI_ACT_NONE; }
         if (key == 'l' || key == 'L') { wipe_ask = 1; help_dirty = 1; return GUI_ACT_NONE; }
@@ -1430,6 +1441,38 @@ int gui_input_length(void) { return input_len; }
 int gui_focus(void) { return focus; }
 int gui_help_visible(void) { return help_open; }
 void gui_set_log(void (*fn)(const char *line)) { log_hook = fn; }
+
+/* cursor fade: pen P_CURSOR runs between the input box colour and white (yellow in overwrite mode) on a smoothstep
+ * ramp; the cell itself is painted once (bg P_CURSOR), every step is one SetRGB4. No division but the phase clock. */
+static const UBYTE fade_ease[FADE_STEPS + 1] = { 0, 3, 11, 24, 40, 59, 81, 104, 128, 151, 174, 196, 215, 231, 244, 252, 255 };
+static UWORD fade_mix(UWORD lo, UWORD hi, int e)
+{
+    UWORD out = 0; int sh;
+    for (sh = 0; sh < 12; sh += 4) {
+        int a = (lo >> sh) & 15, b = (hi >> sh) & 15, v = b >= a ? a + (((b - a) * e + 128) >> 8) : a - (((a - b) * e + 128) >> 8);
+        out |= (UWORD)(v << sh);
+    }
+    return out;
+}
+void gui_fade_tick(ULONG ms)
+{
+    ULONG d = ms - fade_last_ms; int level; UWORD rgb;
+    if (d > FADE_PERIOD) d = FADE_PERIOD;
+    fade_last_ms = ms;
+    if (focus != 1 || help_open) { fade_phase = FADE_PERIOD - FADE_REST; level = 0; }    /* off; the next focus starts dark and rises */
+    else {
+        fade_phase += d;
+        if (fade_phase >= FADE_PERIOD) fade_phase -= FADE_PERIOD;
+        if (fade_phase < FADE_UP) level = (int)((fade_phase * FADE_STEPS) / FADE_UP);
+        else if (fade_phase < FADE_UP + FADE_HOLD) level = FADE_STEPS;
+        else if (fade_phase < FADE_UP + FADE_HOLD + FADE_DOWN) level = FADE_STEPS - (int)(((fade_phase - FADE_UP - FADE_HOLD) * FADE_STEPS) / FADE_DOWN);
+        else level = 0;
+    }
+    fade_level = level;
+    rgb = fade_mix(gui_palette[P_INPUT], insert_mode ? gui_palette[P_WHITE] : gui_palette[P_YELLOW], fade_ease[level]);
+    if (rgb != fade_rgb) { fade_rgb = rgb; scr_set_pen(P_CURSOR, rgb); }
+}
+int gui_fade_level(void) { return fade_level; }
 int gui_emoji_index(ULONG cp) { return emoji_lookup(cp); }
 
 void gui_clear_all(void)
