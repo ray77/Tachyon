@@ -227,10 +227,12 @@ build/signal_test: $(SIGNAL_TEST_SRC) proto/signal.h proto/prekeys.h proto/pb.h 
 
 .PHONY: signal-test signal-vectors
 signal-test: build/signal_test
-	./build/signal_test tests/vectors/signal_vectors.txt
+	./build/signal_test tests/vectors/signal_vectors.txt tests/vectors/histsync_vectors.txt
 
 signal-vectors:
 	go run ./tools/signalvectors > tests/vectors/signal_vectors.txt
+	go run ./tools/signalvectors -mode hist > tests/vectors/histsync_vectors.txt
+	go run ./tools/signalvectors -mode hist-zlib > tests/vectors/histsync_bootstrap.bin
 
 .PHONY: pairing-test pair-success-vector
 pair-success-vector:

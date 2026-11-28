@@ -4,6 +4,9 @@
  * fed through a scripted RNG, so every PreKeySignalMessage / SignalMessage must come out byte for byte as libsignal
  * produced it, every libsignal ciphertext must decrypt to the vector's plaintext, and the rejections (MAC, replay,
  * tampered bundle, unknown prekey) must match. Then the session store: round trip, every single-bit corruption rejected.
+ * With a second file (tests/vectors/histsync_vectors.txt, tools/signalvectors -mode hist) the long path is checked too: the phone's
+ * 144 KB history bootstrap pkmsg decrypted IN PLACE (sig_decrypt_inplace, X3DH as responder), the small path refusing it,
+ * a MAC failure leaving the buffer and the state untouched, both paths agreeing on a small message.
  * ASan/UBSan: make signal-test.
  */
 #include <stdio.h>
@@ -12,17 +15,18 @@
 #include "signal.h"
 #include "prekeys.h"
 #include "x25519.h"
+#include "sha256.h"
 
 static int fails, checks;
 static void check(int ok, const char *what) { checks++; printf("%s %s\n", ok ? "PASS" : "FAIL", what); if (!ok) fails++; }
 
 /* ---- vectors ---------------------------------------------------------------------------------------------- */
 typedef struct { char name[64]; uint8_t *data; uint32_t len; } vec;
-static vec vecs[256]; static int nvecs;
+static vec vecs[2048]; static int nvecs;
 static int hexval(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
 static void load(const char *path)
 {
-    FILE *f = fopen(path, "r"); static char line[16384];
+    FILE *f = fopen(path, "r"); static char line[1 << 20];      /* the history bootstrap pkmsg is 144 KB = 288 K hex digits on one line */
     if (!f) { printf("cannot open %s\n", path); exit(1); }
     while (fgets(line, sizeof line, f)) {
         char *eq, *h; uint32_t i, n;
@@ -105,6 +109,7 @@ int main(int argc, char **argv)
     static sig_session alice, bob, saved, probe; static script ra, rb; static sig_store store, store2; static uint8_t rec[SIG_STORE_MAX_SIZE], bad[SIG_STORE_MAX_SIZE];
     sig_local la, lb; sig_bundle b; int r, is_pk; uint32_t i, n, rejected;
     load(argc > 1 ? argv[1] : "tests/vectors/signal_vectors.txt");
+    if (argc > 2) load(argv[2]);
     printf("%d vectors\n", nvecs);
 
     /* the two parties */
@@ -293,6 +298,55 @@ int main(int argc, char **argv)
         r |= sig_decrypt(sig_store_get(&store2, "4917612345678", 0, 0, 0), &la, 0, out, outlen, pt, sizeof pt, &ptlen, &used);
         check(r == SIG_OK && ptlen == 4 && memcmp(pt, "abc\x01", 4) == 0, "store: sessions restored from the record encrypt and decrypt");
         rb.head--;
+    }
+
+    /* ---- the long path: the phone's history bootstrap (tests/vectors/histsync_vectors.txt) decrypted in place ------------- */
+    if (argc > 2) {
+        static sig_session h, h0; static wa_prekeys pkh; sig_local lh = la; static script rh; uint8_t *buf, *orig, *ppt = 0, hash[32]; uint32_t hl = V("hist_pkmsg")->len, pl = 0;
+        wa_prekeys_init(&pkh); add_prekey(&pkh, U("alice_opk_id"), B("alice_opk_priv"), B("alice_opk_pub")); lh.prekeys = &pkh;
+        rh.who = "alice (hist)"; lh.random = scripted_random; lh.rctx = &rh;
+        buf = malloc(hl); orig = malloc(hl); memcpy(buf, B("hist_pkmsg"), hl); memcpy(orig, buf, hl);
+        sig_session_init(&h);
+        check(hl > 100000 && hl > SIG_BODY_MAX + 160, "hist: the bootstrap pkmsg is longer than the small path's limit");
+        check(sig_decrypt(&h, &lh, 1, buf, hl, pt, sizeof pt, &ptlen, &used) == SIG_ERR_FORMAT && !sig_session_has_state(&h) && pkh.n == 1, "hist: sig_decrypt (small path) refuses the long body, no session, prekey kept");
+        check(!sig_session_knows(&h, 1, buf, hl), "hist: knows() = 0 (new base key) on the long message");
+        /* a tampered copy: X3DH runs (the base key is new), the MAC fails, the fresh state is rolled back, the buffer is intact */
+        buf[hl - 5000] ^= 0x40;
+        push(&rh, "alice_opk_priv");                    /* the ratchet key the responder draws (any 32 bytes: it is ours) */
+        r = sig_decrypt_inplace(&h, &lh, 1, buf, hl, &ppt, &pl, &used);
+        check(r == SIG_ERR_MAC && used == 0 && !sig_session_has_state(&h) && pkh.n == 1, "hist: tampered body -> MAC mismatch, no session kept, prekey kept");
+        buf[hl - 5000] ^= 0x40;
+        check(memcmp(buf, orig, hl) == 0, "hist: the buffer is untouched after a MAC failure (a second session may try)");
+        rh.head = 0;
+        r = sig_decrypt_inplace(&h, &lh, 1, buf, hl, &ppt, &pl, &used);
+        check(r == SIG_OK, "hist: sig_decrypt_inplace decrypts the 144 KB bootstrap pkmsg (X3DH as responder)");
+        check(used == U("alice_opk_id") && pkh.n == 0, "hist: one-time prekey 5 consumed");
+        check(r == SIG_OK && ppt >= buf && ppt + pl <= buf + hl, "hist: the plaintext lies inside the receive buffer");
+        check(pl == U("hist_pt_len"), "hist: plaintext length (padded) as libsignal/whatsmeow produced it");
+        if (r == SIG_OK) sha256(hash, ppt, pl); else memset(hash, 0, 32);
+        check(eqv(hash, 32, "hist_pt_sha256"), "hist: plaintext SHA-256 matches the Message protobuf the Go tool encrypted");
+        check(r == SIG_OK && ppt[pl - 1] == 7 && ppt[0] == 0x62, "hist: WhatsApp padding 7 and the Message starts with field 12 (protocolMessage)");
+        check(sig_session_has_state(&h) && h.cur.n_recv == 1 && h.cur.recv[0].index == 1, "hist: session established, receive chain stepped once");
+        /* the same message again (the live server re-delivers an unreceipted message): the session knows the base key, no X3DH, old counter */
+        memcpy(buf, orig, hl); h0 = h;
+        check(sig_session_knows(&h, 1, buf, hl), "hist: knows() = 1 afterwards (same base key)");
+        r = sig_decrypt_inplace(&h, &lh, 1, buf, hl, &ppt, &pl, &used);
+        check(r == SIG_ERR_OLD_COUNTER && memcmp(&h, &h0, sizeof h) == 0 && memcmp(buf, orig, hl) == 0, "hist: a repeated delivery is rejected as a duplicate, state and buffer untouched");
+        check(rh.head == rh.n, "hist: exactly one key pair drawn");
+        /* both paths agree on a small message: wa_pkmsg1 to a fresh Alice (prekey 5) */
+        {   static sig_session a1, a2; static wa_prekeys p1, p2; sig_local l1 = la, l2 = la; static script r1, r2; uint8_t *small, *pp2 = 0; uint32_t sl = V("wa_pkmsg1")->len, l2n = 0;
+            wa_prekeys_init(&p1); add_prekey(&p1, U("alice_opk_id"), B("alice_opk_priv"), B("alice_opk_pub")); l1.prekeys = &p1; r1.who = "a1"; l1.rctx = &r1; push(&r1, "alice_opk_priv");
+            wa_prekeys_init(&p2); add_prekey(&p2, U("alice_opk_id"), B("alice_opk_priv"), B("alice_opk_pub")); l2.prekeys = &p2; r2.who = "a2"; l2.rctx = &r2; push(&r2, "alice_opk_priv");
+            sig_session_init(&a1); sig_session_init(&a2);
+            small = malloc(sl); memcpy(small, B("wa_pkmsg1"), sl);
+            r = sig_decrypt(&a1, &l1, 1, B("wa_pkmsg1"), sl, pt, sizeof pt, &ptlen, &used);
+            check(r == SIG_OK && eqv(pt, ptlen, "wa_pkmsg1_pt"), "small/inplace: sig_decrypt of wa_pkmsg1");
+            r = sig_decrypt_inplace(&a2, &l2, 1, small, sl, &pp2, &l2n, &used);
+            check(r == SIG_OK && l2n == ptlen && memcmp(pp2, pt, ptlen) == 0, "small/inplace: sig_decrypt_inplace gives the same plaintext");
+            check(memcmp(&a1, &a2, sizeof a1) == 0, "small/inplace: identical session state afterwards");
+            free(small);
+        }
+        free(buf); free(orig);
     }
 
     printf("%d checks, %d failures\n", checks, fails);
