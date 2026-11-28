@@ -109,6 +109,7 @@ static void progress_tick(void *ctx)
      * TLS record or the 166 KB frame was decrypted (live attempt 7b: "typing is very slow") */
     if ((++calls & 15) && !gui_on) return;
     now = now_ms();
+    if (gui_on) gui_fade_tick(now);                         /* the cursor keeps breathing while the 68000 computes */
     if (gui_on && now - gui_last_tick >= 200) gui_tick();   /* keys and the clock while the 68000 computes (X3DH: a minute) */
     if (now - prog_last < 2000) return;
     prog_last = now;
@@ -771,7 +772,10 @@ static int32_t io_recv(void *ctx, uint8_t *p, uint32_t cap, uint32_t timeout_ms)
     net.wake_mask = scr_wake_mask();
     t0 = now_ms(); left = timeout_ms;
     for (;;) {
-        uint32_t slice = left < 200 ? left : 200, used; int32_t r = (int32_t)bsdsock_recv(&net, p, cap, slice);
+        /* 200-ms slices; 40 ms while the input line has the focus, so the cursor's fade (16 steps in 0.8 s, d131f06) stays smooth */
+        uint32_t lim = gui_focus() == 1 && !gui_help_visible() ? 40 : 200, slice = left < lim ? left : lim, used;
+        int32_t r = (int32_t)bsdsock_recv(&net, p, cap, slice);
+        gui_fade_tick(now_ms());                                 /* at most one SetRGB4 */
         if (r < 0) return r;
         if (r > 0) { if (now_ms() - gui_last_tick >= 200) gui_tick(); return r; }
         gui_tick();                                              /* a key (woken) or the slice's end */
