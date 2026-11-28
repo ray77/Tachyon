@@ -59,7 +59,7 @@
 #define P_WHITE  2
 #define P_GREEN  3                  /* accent: title, unread badge, online */
 #define P_OWN    4                  /* own bubble */
-#define P_PANEL  5                  /* header, incoming bubble, date pill */
+#define P_PANEL  5                  /* header, status line, date pill */
 #define P_LTGREY 6                  /* secondary text */
 #define P_GREY   7                  /* time stamps, hints */
 #define P_LIST   8                  /* chat list background */
@@ -68,12 +68,12 @@
 #define P_BLUE   11                 /* read ticks */
 #define P_SEL    12                 /* selected chat, help box */
 #define P_AA_OWN 13                 /* antialias pixel between own bubble and background (was orange, unused) */
-#define P_SEP    14                 /* frame of the help box */
+#define P_IN     14                 /* incoming bubble (gui_set_incoming_look) */
 #define P_INPUT  15                 /* input box */
 
-static const UWORD gui_palette[16] = {
+static UWORD gui_palette[16] = {    /* entry P_IN is runtime-settable */
     0x000, 0x011, 0xEEE, 0x2D6, 0x054, 0x223, 0xACB, 0x89A,
-    0x112, 0xE55, 0xED5, 0x5BE, 0x234, 0x033, 0x456, 0x123
+    0x112, 0xE55, 0xED5, 0x5BE, 0x234, 0x033, 0x335, 0x123   /* 14: incoming bubble 0x335 (user's pick 2026-11-28, was 0x223 = header) */
 };
 
 /* ---- model ---------------------------------------------------------------------------------------------- */
@@ -346,7 +346,8 @@ static void d_fill(int col, int y, int ncols, int h, int pen)
     scr_fill(col * 8, y, ncols * 8, h, pen); blit_pending = 1;
 }
 
-static int aa_pen(int bp) { return bp == P_OWN ? P_AA_OWN : P_LIST; }
+static int aa_in = P_INPUT;         /* antialias pen between the incoming bubble (0x335) and the background: 0x123 */
+static int aa_pen(int bp) { return bp == P_OWN ? P_AA_OWN : aa_in; }
 
 /* corner profile: pixels cut off per row from the outside in: [air line] glyph row 0, glyph row 1, glyph row 2 */
 static void corner_profile(int *air, int *g0, int *g1, int *g2)
@@ -808,7 +809,7 @@ static void draw_conv_row(int i)
     m = find_msg(r->id, 0);
     if (!m) { flush_cells(SLOT_CONV + i, CONV_COL, CONV_COLS + 1, y); return; }
     from_me = (r->flags & ROW_FROM_ME) != 0;
-    bp = from_me ? P_OWN : P_PANEL;
+    bp = from_me ? P_OWN : P_IN;
     c = CONV_COL + r->b0;
     inner_end = c + r->bw - 1;                               /* the right padding cell */
     { int k; for (k = c; k <= inner_end; k++) cells_put1(k, ' ', P_WHITE, bp); }
@@ -1076,13 +1077,13 @@ static void draw_help(void)
     int i, n = 0, y;
     while (help_lines[n]) n++;
     for (i = 0; i < 13; i++) shadow_invalidate(SLOT_HELP + i);
-    d_fill(HELP_COL, HELP_Y, HELP_COLS, 8 * (n + 3) + 4, P_SEP);                 /* frame */
+    d_fill(HELP_COL, HELP_Y, HELP_COLS, 8 * (n + 3) + 4, P_GREY);                /* frame */
     d_fill(HELP_COL + 1, HELP_Y + 2, HELP_COLS - 2, 8 * (n + 3), P_SEL);
     cells_clear(HELP_COL + 1, HELP_COLS - 2, P_GREEN);
     cells_puts(HELP_COL + 2, "Tachyon - Tasten", P_BLACK, P_GREEN, FTEXT_BOLD, COLS);
     flush_cells(SLOT_HELP, HELP_COL + 1, HELP_COLS - 2, HELP_Y + 2);
     for (i = 0; i < n; i++) {
-        int button = (i == n - 1), bg = button ? (wipe_ask ? P_RED : P_SEP) : P_SEL;
+        int button = (i == n - 1), bg = button ? (wipe_ask ? P_RED : P_IN) : P_SEL;
         y = HELP_LINE_Y(i);
         cells_clear(HELP_COL + 1, HELP_COLS - 2, bg);
         if (button && wipe_ask) cells_puts(HELP_COL + 2, "Historie l\xF6schen? J = ja, jede andere Taste = nein", P_WHITE, bg, FTEXT_BOLD, HELP_COL + HELP_COLS - 1);
@@ -1185,6 +1186,11 @@ void gui_set_bubble_style(int radius, int tail_len, int tail_rows, int tail_top)
     if (tail_rows > 8) tail_rows = 8;
     bub_radius = radius; bub_tail_len = tail_len; bub_tail_rows = tail_rows; bub_tail_top = tail_top ? 1 : 0;
     build_bubble_glyphs();
+}
+
+void gui_set_incoming_look(UWORD rgb, int aa)
+{
+    gui_palette[P_IN] = rgb; aa_in = aa;                                   /* takes effect with the next gui_redraw_all (palette load) */
 }
 
 void gui_set_bubble_look(int pad, int aa)

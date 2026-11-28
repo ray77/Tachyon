@@ -103,6 +103,9 @@ void  gui_set_bubble_style(int radius, int tail_len, int tail_rows, int tail_top
  * 10 px instead of 25 of 8); aa = 1: the stair pixels of the corners and tails get a colour between bubble and
  * background (pens 8 and 13). */
 void  gui_set_bubble_look(int pad, int aa);
+/* colour of the incoming bubbles (pen 14, 0x0RGB) and the pen used as antialias tone between it and the
+ * background (0x011); takes effect with the next gui_redraw_all */
+void  gui_set_incoming_look(UWORD rgb, int aa_pen);
 
 /* ---- text helpers (also used by the test) ---------------------------------------------------------- */
 int   gui_utf8_to_latin1(const UBYTE *s, int n, UBYTE *out, int cap);   /* returns the Latin-1 length */

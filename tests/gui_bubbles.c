@@ -14,9 +14,11 @@ static unsigned char arena[48 * 1024];
 int main(int argc, char **argv)
 {
     const char *outdir = argc > 1 ? argv[1] : "build";
-    static const struct { int radius, tail_len, tail_rows, tail_top, pad, aa; const char *name; } variants[] = {
-        { 4, 8, 4, 0, 1, 0, "B-r4-unten-luft" }, { 4, 8, 4, 0, 1, 1, "B-r4-unten-luft-AA" },
-        { 4, 8, 4, 1, 1, 0, "C-r4-oben-luft" },  { 4, 8, 4, 1, 1, 1, "C-r4-oben-luft-AA" }
+    /* the bubble shape is the chosen default (r4, tail 8x4 at the top, air, antialias); compared here: the colour of
+     * the incoming bubbles with a matching antialias pen (old 0x223 / pen 8 = 0x112; lighter 0x335 / pen 15 = 0x123;
+     * 0x446 / pen 5 = 0x223) */
+    static const struct { UWORD rgb; int aa_pen; const char *name; } variants[] = {
+        { 0x223, 8, "alt-223" }, { 0x335, 15, "hell1-335" }, { 0x446, 5, "hell2-446" }
     };
     ULONG base = 1795780800UL;
     int v, a;
@@ -37,8 +39,7 @@ int main(int argc, char **argv)
     gui_add_message(a, 0, base + 300, "Zeig mal.", -1, GUI_ST_READ);
     gui_add_message(a, 1, base + 1150, "gr\xC3\xBC\xC3\x9F" "e vom 68000-Amiga", -1, GUI_ST_SENT);
     for (v = 0; v < (int)(sizeof variants / sizeof variants[0]); v++) {
-        gui_set_bubble_style(variants[v].radius, variants[v].tail_len, variants[v].tail_rows, variants[v].tail_top);
-        gui_set_bubble_look(variants[v].pad, variants[v].aa);
+        gui_set_incoming_look(variants[v].rgb, variants[v].aa_pen);
         gui_redraw_all();
         snprintf(path, sizeof path, "%s/gui-bubbles-%s.ppm", outdir, variants[v].name);
         scr_host_write_ppm(path);
