@@ -27,6 +27,17 @@
 #define F8_ULINE     0x0D   /* underline cursor (overwrite mode) */
 #define F8_TAIL_L    0x0E   /* bubble tail pointing left (incoming) */
 #define F8_TAIL_R    0x0F   /* bubble tail pointing right (own) */
+/* 0x10..0x19 are built at run time by ui/gui.c (gui_set_bubble_style): rounded bubble corners and the long tails */
+#define F8_CNR_TL    0x10   /* bubble corner cells: the bubble pen as fg, the pane background as bg */
+#define F8_CNR_TR    0x11
+#define F8_CNR_BL    0x12
+#define F8_CNR_BR    0x13
+#define F8_CNR_L2    0x14   /* left cell of a one-line bubble: top and bottom rounded */
+#define F8_CNR_R2    0x15
+#define F8_LTAIL_L   0x16   /* long tail at the bottom, pointing left (incoming) */
+#define F8_LTAIL_R   0x17   /* long tail at the bottom, pointing right (own) */
+#define F8_LTAIL_LT  0x18   /* the same at the top */
+#define F8_LTAIL_RT  0x19
 
 extern UBYTE font8_glyphs[256][8];
 

@@ -108,6 +108,14 @@ void ftext_text(int col, int y, int fg, int bg, const UBYTE *s, int n, int style
     }
 }
 
+void ftext_plot(int col, int y, UBYTE mask, int pen)
+{
+    int p; ULONG o;
+    if (col < 0 || col >= FTEXT_COLS || y < 0 || y >= FTEXT_ROWS || !mask) return;
+    o = (ULONG)y * ft_bpr + (ULONG)col;
+    for (p = 0; p < ft_depth; p++) { UBYTE *d = ft_planes[p] + o; if ((pen >> p) & 1) *d |= mask; else *d &= (UBYTE)~mask; }
+}
+
 void ftext_fill(int col, int y, int ncols, int h, int pen)
 {
     int skip, skipc, p, r;

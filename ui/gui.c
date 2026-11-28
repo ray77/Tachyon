@@ -39,8 +39,8 @@
 #define CONV_COL    22
 #define CONV_COLS   57              /* columns 22..78, column 79 is the right margin */
 #define CONV_Y0     16
-#define CONV_ROWS   25
-#define CONV_H      (CONV_ROWS * 8)
+#define CONV_ROWS   25              /* rows at 8 px; 20 rows of 10 px with the bubble padding (conv_rows, row_h) */
+#define CONV_H      200
 #define BUBBLE_MAX  46              /* bubble width in cells incl. the padding cells */
 #define WRAP_W      (BUBBLE_MAX - 2)
 #define INPUT_Y0    223
@@ -67,13 +67,13 @@
 #define P_YELLOW 10
 #define P_BLUE   11                 /* read ticks */
 #define P_SEL    12                 /* selected chat, help box */
-#define P_ORANGE 13
+#define P_AA_OWN 13                 /* antialias pixel between own bubble and background (was orange, unused) */
 #define P_SEP    14                 /* frame of the help box */
 #define P_INPUT  15                 /* input box */
 
 static const UWORD gui_palette[16] = {
     0x000, 0x011, 0xEEE, 0x2D6, 0x054, 0x223, 0xACB, 0x89A,
-    0x112, 0xE55, 0xED5, 0x5BE, 0x234, 0xF93, 0x456, 0x123
+    0x112, 0xE55, 0xED5, 0x5BE, 0x234, 0x033, 0x456, 0x123
 };
 
 /* ---- model ---------------------------------------------------------------------------------------------- */
@@ -126,6 +126,9 @@ static int    hdr_dirty, list_dirty_all, conv_dirty, input_dirty, status_dirty;
 static int    conv_full;            /* the conversation needs a full layout (status/day/scroll changed, rows dropped) */
 static int    list_top, conv_scroll;
 static ULONG  rows_drawn, scroll_count;
+static int    bub_radius = 4, bub_tail_len = 8, bub_tail_rows = 4, bub_tail_top = 1;   /* gui_set_bubble_style: the chosen look */
+static int    bub_pad = 1, bub_aa = 1, conv_rows = CONV_H / 10, row_h = 10;              /* gui_set_bubble_look: 1 px air, antialias */
+static UBYTE  tail_masks[8];        /* tail rows from the tip, pixels next to the bubble for the left tail */
 
 static UBYTE  input[GUI_INPUT_MAX + 1];
 static int    input_len, cursor, input_win;
@@ -329,7 +332,7 @@ static UBYTE sym_ascii(UBYTE c)
     case F8_DOT: return '*'; case F8_ARROW_DN: return 'v'; case F8_ARROW_UP: return '^'; case F8_ARROW_RT: return '>';
     case F8_HLINE: return '-'; case F8_BANG: return '!'; case F8_BLOCK: return ' '; case F8_ULINE: return '_';
     case F8_TAIL_L: case F8_TAIL_R: return ' ';
-    default: return c < 32 ? '?' : c;
+    default: return c < 32 ? ' ' : c;
     }
 }
 
@@ -338,12 +341,60 @@ static void cpu_sync(void) { if (blit_pending) { scr_wait_blit(); blit_pending =
 /* a rectangle of one pen: blitter for anything but a few cells */
 static void d_fill(int col, int y, int ncols, int h, int pen)
 {
-    if (text_mode == GUI_TEXT_FAST && ncols * h < 24) { cpu_sync(); ftext_fill(col, y, ncols, h, pen); return; }
+    if (text_mode == GUI_TEXT_FAST && (ncols * h < 24 || h <= 2)) { cpu_sync(); ftext_fill(col, y, ncols, h, pen); return; }   /* thin lines (padding) by CPU: a blit costs 1.5 ms however small */
     scr_fill(col * 8, y, ncols * 8, h, pen); blit_pending = 1;
 }
 
-/* paints cells[c0..c0+n) of the composed row at pixel row y as runs of equal pens */
-static void paint_run(int c0, int n, int y)
+static int aa_pen(int bp) { return bp == P_OWN ? P_AA_OWN : P_LIST; }
+
+/* corner profile: pixels cut off per row from the outside in: [air line] glyph row 0, glyph row 1, glyph row 2 */
+static void corner_profile(int *air, int *g0, int *g1, int *g2)
+{
+    int r = bub_radius;
+    if (bub_pad) { *air = r; *g0 = r >> 1; *g1 = r >= 4 ? 1 : 0; *g2 = 0; }
+    else { *air = 0; *g0 = r; *g1 = r >> 1; *g2 = 0; }
+}
+static UBYTE lmask(int off, int n) { return (UBYTE)((0xFF >> off) & ~(0xFF >> (off + n > 8 ? 8 : off + n))); }   /* n pixels from the left after off */
+static UBYTE rmask(int off, int n) { return (UBYTE)((0xFF << off) & ~(0xFF << (off + n > 8 ? 8 : off + n))); }
+
+/* the pixels of a corner or tail cell that the 8x8 glyph cannot carry: the air lines (padding) and the antialias
+ * pixels; col/y = the cell, y the top of the row (the glyph sits at y + bub_pad) */
+static void paint_special(int col, int y, UBYTE ch, int bp)
+{
+    int air, g0, g1, g2, left = (ch == F8_CNR_TL || ch == F8_CNR_BL || ch == F8_CNR_L2), top, bottom, ap = aa_pen(bp);
+    int gy = y + bub_pad, ybot = y + row_h - 1;
+    if (text_mode != GUI_TEXT_FAST) return;
+    if (ch >= F8_CNR_TL && ch <= F8_CNR_R2) {
+        corner_profile(&air, &g0, &g1, &g2);
+        top = (ch == F8_CNR_TL || ch == F8_CNR_TR || ch == F8_CNR_L2 || ch == F8_CNR_R2);
+        bottom = (ch == F8_CNR_BL || ch == F8_CNR_BR || ch == F8_CNR_L2 || ch == F8_CNR_R2);
+        if (bub_pad) {   /* the air lines: rounded on the corner side, solid bubble pen on the side the bubble continues */
+            if (top) { ftext_plot(col, y, left ? (UBYTE)(0xFF >> air) : (UBYTE)(0xFF << air), bp); if (bub_aa) ftext_plot(col, y, left ? lmask(air, 2) : rmask(air, 2), ap); }
+            else ftext_plot(col, y, 0xFF, bp);
+            if (bottom) { ftext_plot(col, ybot, left ? (UBYTE)(0xFF >> air) : (UBYTE)(0xFF << air), bp); if (bub_aa) ftext_plot(col, ybot, left ? lmask(air, 2) : rmask(air, 2), ap); }
+            else ftext_plot(col, ybot, 0xFF, bp);
+        }
+        if (bub_aa) {
+            if (top) { ftext_plot(col, gy, left ? lmask(g0, 1) : rmask(g0, 1), ap); ftext_plot(col, gy + 1, left ? lmask(g1, 1) : rmask(g1, 1), ap); if (bub_pad) ftext_plot(col, gy + 2, left ? lmask(g2, 1) : rmask(g2, 1), ap); }
+            if (bottom) { ftext_plot(col, gy + 7, left ? lmask(g0, 1) : rmask(g0, 1), ap); ftext_plot(col, gy + 6, left ? lmask(g1, 1) : rmask(g1, 1), ap); if (bub_pad) ftext_plot(col, gy + 5, left ? lmask(g2, 1) : rmask(g2, 1), ap); }
+        }
+        return;
+    }
+    if (ch >= F8_LTAIL_L && ch <= F8_LTAIL_RT) {
+        int k, at_top = (ch == F8_LTAIL_LT || ch == F8_LTAIL_RT), lt = (ch == F8_LTAIL_L || ch == F8_LTAIL_LT);
+        for (k = 0; k < bub_tail_rows; k++) {
+            int py, len = (int)(((ULONG)bub_tail_len * (ULONG)(bub_tail_rows - k)) / (ULONG)bub_tail_rows);
+            if (bub_pad) py = at_top ? (k == 0 ? y : gy + k - 1) : (k == 0 ? ybot : gy + 7 - (k - 1));
+            else py = at_top ? gy + k : gy + 7 - k;
+            if (bub_pad && k == 0) ftext_plot(col, py, lt ? tail_masks[0] : (UBYTE)(0xFF << (8 - bub_tail_len)), bp);   /* the tip row lies on the air line */
+            if (bub_aa && len < 8) ftext_plot(col, py, lt ? (UBYTE)(0x80 >> (8 - len - 1)) : (UBYTE)(0x80 >> len), ap);
+        }
+    }
+}
+
+/* paints cells[c0..c0+n) of the composed row at pixel row y as runs of equal pens; pad = the bubble padding rows
+ * above and below the glyphs (conversation rows only) */
+static void paint_run(int c0, int n, int y, int pad)
 {
     int i = 0;
     while (i < n) {
@@ -351,14 +402,26 @@ static void paint_run(int c0, int n, int y)
         while (j < n && cell_fg[c0 + j] == fg && cell_bg[c0 + j] == bg && cell_st[c0 + j] == st) j++;
         blank = fg == bg;
         if (!blank) { int k; blank = 1; for (k = i; k < j; k++) if (cell_ch[c0 + k] != ' ') { blank = 0; break; } }
-        if (blank) d_fill(c0 + i, y, j - i, 8, bg);
-        else if (text_mode == GUI_TEXT_FAST) { cpu_sync(); ftext_text(c0 + i, y, fg, bg, cell_ch + c0 + i, j - i, st); }
+        if (blank) d_fill(c0 + i, y, j - i, 8 + 2 * pad, bg);
         else {
-            char tmp[COLS + 1]; int k;
-            for (k = i; k < j; k++) tmp[k - i] = (char)sym_ascii(cell_ch[c0 + k]);
-            tmp[j - i] = 0;
-            scr_text_bg((c0 + i) * 8, y, fg, bg, tmp); if (st & FTEXT_BOLD) scr_text((c0 + i) * 8 + 1, y, fg, tmp);
-            blit_pending = 1;
+            if (text_mode == GUI_TEXT_FAST) { cpu_sync(); ftext_text(c0 + i, y + pad, fg, bg, cell_ch + c0 + i, j - i, st); }
+            else {
+                char tmp[COLS + 1]; int k;
+                for (k = i; k < j; k++) tmp[k - i] = (char)sym_ascii(cell_ch[c0 + k]);
+                tmp[j - i] = 0;
+                scr_text_bg((c0 + i) * 8, y + pad, fg, bg, tmp); if (st & FTEXT_BOLD) scr_text((c0 + i) * 8 + 1, y + pad, fg, tmp);
+                for (k = i; k < j; k++) if (cell_ch[c0 + k] >= F8_CNR_TL && cell_ch[c0 + k] <= F8_CNR_R2)   /* square corners on the OS path */
+                    scr_fill((c0 + k) * 8, y, 8, 8 + 2 * pad, fg);
+                blit_pending = 1;
+            }
+            if (pad) {                                   /* the air lines in the cell background, then the corner/tail details */
+                int k;
+                d_fill(c0 + i, y, j - i, pad, bg); d_fill(c0 + i, y + pad + 8, j - i, pad, bg);
+                if (text_mode == GUI_TEXT_FAST) { cpu_sync(); for (k = i; k < j; k++) if (cell_ch[c0 + k] >= F8_CNR_TL && cell_ch[c0 + k] <= F8_LTAIL_RT) paint_special(c0 + k, y, cell_ch[c0 + k], fg); }
+            } else if (bub_aa && text_mode == GUI_TEXT_FAST) {
+                int k;
+                for (k = i; k < j; k++) if (cell_ch[c0 + k] >= F8_CNR_TL && cell_ch[c0 + k] <= F8_LTAIL_RT) paint_special(c0 + k, y, cell_ch[c0 + k], fg);
+            }
         }
         i = j;
     }
@@ -382,7 +445,7 @@ static void flush_cells(int slot, int c0, int n, int y)
             if (same && k == j + 3) break;
             if (same && k >= n) break;
         }
-        paint_run(c0 + i, j - i, y);
+        paint_run(c0 + i, j - i, y, slot >= SLOT_CONV && slot < SLOT_INPUT ? bub_pad : 0);
         drawn = 1;
         i = j;
     }
@@ -673,9 +736,9 @@ static int next_older(UWORD i, int chat)        /* index of the next older messa
 static int layout_conv(void)
 {
     struct row tmp[MAX_MSG_LINES + 2];
-    int fill = CONV_ROWS - 1, skip = conv_scroll, cur, prev;
+    int fill = conv_rows - 1, skip = conv_scroll, cur, prev;
     int i;
-    for (i = 0; i < CONV_ROWS; i++) { bzero_(&rows_new[i], sizeof rows_new[i]); rows_new[i].kind = 0; }
+    for (i = 0; i < conv_rows; i++) { bzero_(&rows_new[i], sizeof rows_new[i]); rows_new[i].kind = 0; }
     if (cur_chat < 0 || mcount == 0) return 0;
     cur = next_older(mcount, cur_chat);
     while (cur >= 0 && fill >= 0) {
@@ -731,7 +794,7 @@ static void compose_footer(int c, struct row *r, struct gui_msg *m, int bp)
 static void draw_conv_row(int i)
 {
     struct row *r = &rows_new[i];
-    int y = CONV_Y0 + 8 * i, c, bp, from_me, inner_end;
+    int y = CONV_Y0 + row_h * i, c, bp, from_me, inner_end;
     struct gui_msg *m;
     cells_clear(CONV_COL, CONV_COLS + 1, P_BG);           /* incl. column 79 */
     if (r->kind == 2) {
@@ -748,8 +811,27 @@ static void draw_conv_row(int i)
     c = CONV_COL + r->b0;
     inner_end = c + r->bw - 1;                               /* the right padding cell */
     { int k; for (k = c; k <= inner_end; k++) cells_put1(k, ' ', P_WHITE, bp); }
-    if (r->flags & ROW_FIRST) {                              /* bubble tail on the first line */
-        if (from_me) cells_put1(inner_end + 1, F8_TAIL_R, bp, P_BG); else cells_put1(c - 1, F8_TAIL_L, bp, P_BG);
+    {   /* the padding cells carry the rounded corners (bubble pen on the pane background); the corner the tail
+         * grows from stays square; the tail cell sits outside the bubble */
+        int first = (r->flags & ROW_FIRST) != 0, last = (r->flags & ROW_FOOTER) != 0;
+        int tail_left = !from_me, tail_at_top = bub_tail_len == 0 ? 1 : bub_tail_top;
+        int sq_top_l = tail_left && tail_at_top, sq_bot_l = tail_left && !tail_at_top;      /* square corners */
+        int sq_top_r = from_me && tail_at_top, sq_bot_r = from_me && !tail_at_top;
+        UBYTE lg = ' ', rg = ' ';
+        if (bub_radius > 0) {
+            int tl = first && !sq_top_l, bl = last && !sq_bot_l, tr = first && !sq_top_r, br = last && !sq_bot_r;
+            if (tl && bl) lg = F8_CNR_L2; else if (tl) lg = F8_CNR_TL; else if (bl) lg = F8_CNR_BL;
+            if (tr && br) rg = F8_CNR_R2; else if (tr) rg = F8_CNR_TR; else if (br) rg = F8_CNR_BR;
+        }
+        if (lg != ' ') cells_put1(c, lg, bp, P_BG);
+        if (rg != ' ') cells_put1(inner_end, rg, bp, P_BG);
+        if (tail_at_top ? first : last) {
+            UBYTE g;
+            if (bub_tail_len == 0) g = from_me ? F8_TAIL_R : F8_TAIL_L;
+            else if (tail_at_top) g = from_me ? F8_LTAIL_RT : F8_LTAIL_LT;
+            else g = from_me ? F8_LTAIL_R : F8_LTAIL_L;
+            if (from_me) cells_put1(inner_end + 1, g, bp, P_BG); else cells_put1(c - 1, g, bp, P_BG);
+        }
     }
     if (r->kind == 1) { convert_msg(m); cells_put(c + 1, conv_buf + r->start, r->len, P_WHITE, bp, 0, inner_end); }
     if (r->flags & ROW_FOOTER) compose_footer(inner_end - footer_width(from_me), r, m, bp);
@@ -759,7 +841,7 @@ static void draw_conv_row(int i)
 static void conv_invalidate(int from, int to)    /* rows [from, to] must be repainted next time */
 {
     int i;
-    for (i = from; i <= to && i < CONV_ROWS; i++) if (i >= 0) { rows_old[i].kind = 0xFF; shadow_invalidate(SLOT_CONV + i); }
+    for (i = from; i <= to && i < conv_rows; i++) if (i >= 0) { rows_old[i].kind = 0xFF; shadow_invalidate(SLOT_CONV + i); }
     conv_dirty = 1; conv_full = 1;
 }
 
@@ -770,11 +852,11 @@ static int try_append(void)
     struct row tmp[MAX_MSG_LINES + 2], lines[CONV_ROWS];
     UWORD idx; struct gui_msg *last; int i, ln = 0, cur, prev;
     if (conv_full || conv_scroll != 0 || cur_chat < 0) return 0;
-    for (i = 0; i < CONV_ROWS; i++) if (rows_old[i].kind == 0xFF) return 0;
-    if (rows_old[CONV_ROWS - 1].id == 0) return 0;
-    last = find_msg(rows_old[CONV_ROWS - 1].id, &idx);
+    for (i = 0; i < conv_rows; i++) if (rows_old[i].kind == 0xFF) return 0;
+    if (rows_old[conv_rows - 1].id == 0) return 0;
+    last = find_msg(rows_old[conv_rows - 1].id, &idx);
     if (!last || last->chat != cur_chat) return 0;
-    if (rows_old[CONV_ROWS - 1].kind == 1 && !(rows_old[CONV_ROWS - 1].flags & ROW_FOOTER)) return 0;   /* a cut message */
+    if (rows_old[conv_rows - 1].kind == 1 && !(rows_old[conv_rows - 1].flags & ROW_FOOTER)) return 0;   /* a cut message */
     prev = idx;
     for (cur = idx + 1; cur < mcount; cur++) {
         struct gui_msg *m = slot_at((UWORD)cur);
@@ -782,12 +864,12 @@ static int try_append(void)
         if (m->chat != cur_chat) continue;
         with_sep = local_day(slot_at((UWORD)prev)->ts) != local_day(m->ts);
         k = msg_lines(m, with_sep, tmp, MAX_MSG_LINES + 2);
-        if (ln + k > CONV_ROWS) return 0;                /* more than a pane of new lines: full layout */
+        if (ln + k > conv_rows) return 0;                /* more than a pane of new lines: full layout */
         for (i = 0; i < k; i++) lines[ln++] = tmp[i];
         prev = cur;
     }
-    for (i = 0; i < CONV_ROWS - ln; i++) rows_new[i] = rows_old[i + ln];
-    for (i = 0; i < ln; i++) rows_new[CONV_ROWS - ln + i] = lines[i];
+    for (i = 0; i < conv_rows - ln; i++) rows_new[i] = rows_old[i + ln];
+    for (i = 0; i < ln; i++) rows_new[conv_rows - ln + i] = lines[i];
     return 1;
 }
 
@@ -803,32 +885,32 @@ static void redraw_conv(void)
     }
     conv_full = 0;
     last_scrolled = 0;
-    /* shifted by k rows? up (new message: the top CONV_ROWS-k new rows equal the old rows k..) or down (history
+    /* shifted by k rows? up (new message: the top conv_rows-k new rows equal the old rows k..) or down (history
      * scrolled back: the old rows 0.. reappear k rows lower); the pane is scrolled and only the k rows painted */
     if (scroll_mode != GUI_SCROLL_REDRAW) {
         int dir;
-        for (dir = 0; dir < 2; dir++) for (k = 1; k <= CONV_ROWS / 2; k++) {
+        for (dir = 0; dir < 2; dir++) for (k = 1; k <= (int)((ULONG)conv_rows >> 1); k++) {
             int match = 1;
-            for (i = 0; i < CONV_ROWS - k; i++) {
+            for (i = 0; i < conv_rows - k; i++) {
                 const struct row *o = dir ? &rows_old[i] : &rows_old[i + k], *n = dir ? &rows_new[i + k] : &rows_new[i];
                 if (o->kind == 0xFF || !rows_equal(n, o)) { match = 0; break; }
             }
             if (!match) continue;
-            if (scroll_mode == GUI_SCROLL_CPU && text_mode == GUI_TEXT_FAST) { cpu_sync(); ftext_scroll_up(CONV_COL, CONV_Y0, CONV_COLS + 1, CONV_H, dir ? -8 * k : 8 * k, P_BG); }
-            else if (text_mode == GUI_TEXT_FAST) scr_scroll_direct(CONV_COL * 8, CONV_Y0, (CONV_COLS + 1) * 8, CONV_H, dir ? -8 * k : 8 * k);   /* no clear: the new rows are repainted whole */
-            else scr_scroll_up(CONV_COL * 8, CONV_Y0, (CONV_COLS + 1) * 8, CONV_H, dir ? -8 * k : 8 * k, P_BG);
+            if (scroll_mode == GUI_SCROLL_CPU && text_mode == GUI_TEXT_FAST) { cpu_sync(); ftext_scroll_up(CONV_COL, CONV_Y0, CONV_COLS + 1, CONV_H, dir ? -row_h * k : row_h * k, P_BG); }
+            else if (text_mode == GUI_TEXT_FAST) scr_scroll_direct(CONV_COL * 8, CONV_Y0, (CONV_COLS + 1) * 8, CONV_H, dir ? -row_h * k : row_h * k);   /* no clear: the new rows are repainted whole */
+            else scr_scroll_up(CONV_COL * 8, CONV_Y0, (CONV_COLS + 1) * 8, CONV_H, dir ? -row_h * k : row_h * k, P_BG);
             scroll_count++; last_scrolled = 1;
-            if (dir) { for (i = CONV_ROWS - 1; i >= k; i--) shadow_copy(SLOT_CONV + i, SLOT_CONV + i - k); for (i = 0; i < k; i++) shadow_invalidate(SLOT_CONV + i); }
-            else { for (i = 0; i < CONV_ROWS - k; i++) shadow_copy(SLOT_CONV + i, SLOT_CONV + i + k); for (i = CONV_ROWS - k; i < CONV_ROWS; i++) shadow_invalidate(SLOT_CONV + i); }
+            if (dir) { for (i = conv_rows - 1; i >= k; i--) shadow_copy(SLOT_CONV + i, SLOT_CONV + i - k); for (i = 0; i < k; i++) shadow_invalidate(SLOT_CONV + i); }
+            else { for (i = 0; i < conv_rows - k; i++) shadow_copy(SLOT_CONV + i, SLOT_CONV + i + k); for (i = conv_rows - k; i < conv_rows; i++) shadow_invalidate(SLOT_CONV + i); }
             blit_pending = 1;
             if (dir) for (i = 0; i < k; i++) draw_conv_row(i);
-            else for (i = CONV_ROWS - k; i < CONV_ROWS; i++) draw_conv_row(i);
-            for (i = 0; i < CONV_ROWS; i++) rows_old[i] = rows_new[i];
+            else for (i = conv_rows - k; i < conv_rows; i++) draw_conv_row(i);
+            for (i = 0; i < conv_rows; i++) rows_old[i] = rows_new[i];
             conv_dirty = 0;
             return;
         }
     }
-    for (i = 0; i < CONV_ROWS; i++) {
+    for (i = 0; i < conv_rows; i++) {
         if (rows_old[i].kind != 0xFF && rows_equal(&rows_new[i], &rows_old[i])) continue;
         draw_conv_row(i);
         rows_old[i] = rows_new[i];
@@ -1011,7 +1093,7 @@ static void help_close(void)
     while (help_lines[n]) n++;
     help_open = 0;
     y0 = HELP_Y; y1 = HELP_Y + 8 * (n + 3) + 4;
-    conv_invalidate((int)((ULONG)(y0 - CONV_Y0) >> 3), (int)((ULONG)(y1 - CONV_Y0 + 7) >> 3));   /* the box lies inside the conversation pane (unsigned: no __divs) */
+    conv_invalidate((int)((ULONG)(y0 - CONV_Y0) / (ULONG)row_h), (int)((ULONG)(y1 - CONV_Y0 + row_h - 1) / (ULONG)row_h));   /* the box lies inside the conversation pane (unsigned: no __divs) */
 }
 
 /* ---- redraw ---------------------------------------------------------------------------------------------------- */
@@ -1045,12 +1127,68 @@ void gui_redraw_all(void)
     scr_set_palette(gui_palette, 16);
     draw_static();
     for (i = 0; i < SHADOW_CELLS; i++) shadow[3 * i + 2] = 0xFF;
-    for (i = 0; i < CONV_ROWS; i++) rows_old[i].kind = 0xFF;
+    for (i = 0; i < conv_rows; i++) rows_old[i].kind = 0xFF;
     for (i = 0; i < nchats; i++) chats[i].dirty = 1;
     hdr_dirty = list_dirty_all = conv_dirty = input_dirty = status_dirty = 1; conv_full = 1;
     if (help_open) help_dirty = 1;
     gui_redraw_dirty();
     if (help_open) draw_help();
+}
+
+static void build_bubble_glyphs(void)
+{
+    int r, k, air, g0, g1, g2;
+    UBYTE *g;
+    corner_profile(&air, &g0, &g1, &g2);
+    for (k = 0x10; k <= 0x15; k++) for (r = 0; r < 8; r++) font8_glyphs[k][r] = 0xFF;
+    {
+        UBYTE l0 = (UBYTE)(0xFF >> g0), l1 = (UBYTE)(0xFF >> g1), l2 = (UBYTE)(0xFF >> g2);
+        UBYTE r0 = (UBYTE)(0xFF << g0), r1 = (UBYTE)(0xFF << g1), r2 = (UBYTE)(0xFF << g2);
+        g = font8_glyphs[F8_CNR_TL]; g[0] = l0; g[1] = l1; g[2] = l2;
+        g = font8_glyphs[F8_CNR_BL]; g[7] = l0; g[6] = l1; g[5] = l2;
+        g = font8_glyphs[F8_CNR_L2]; g[0] = l0; g[1] = l1; g[2] = l2; g[7] = l0; g[6] = l1; g[5] = l2;
+        g = font8_glyphs[F8_CNR_TR]; g[0] = r0; g[1] = r1; g[2] = r2;
+        g = font8_glyphs[F8_CNR_BR]; g[7] = r0; g[6] = r1; g[5] = r2;
+        g = font8_glyphs[F8_CNR_R2]; g[0] = r0; g[1] = r1; g[2] = r2; g[7] = r0; g[6] = r1; g[5] = r2;
+    }
+    /* tails: tail_rows rows, the tip row tail_len pixels long, shrinking towards the bubble; with the padding the
+     * tip row lies on the air line (painted by paint_special), the glyph carries the rows above it */
+    for (k = 0x16; k <= 0x19; k++) for (r = 0; r < 8; r++) font8_glyphs[k][r] = 0;
+    for (k = 0; k < 8; k++) tail_masks[k] = 0;
+    for (k = 0; k < bub_tail_rows; k++) {
+        int len = (int)(((ULONG)bub_tail_len * (ULONG)(bub_tail_rows - k)) / (ULONG)bub_tail_rows), gr = bub_pad ? k - 1 : k;   /* unsigned: no __divs */
+        UBYTE left = (UBYTE)(len ? 0xFF >> (8 - len) : 0), right = (UBYTE)(len ? 0xFF << (8 - len) : 0);
+        tail_masks[k] = left;
+        if (gr < 0 || gr > 7) continue;
+        font8_glyphs[F8_LTAIL_L][7 - gr] = left;  font8_glyphs[F8_LTAIL_R][7 - gr] = right;
+        font8_glyphs[F8_LTAIL_LT][gr] = left;     font8_glyphs[F8_LTAIL_RT][gr] = right;
+    }
+    for (r = 0; r < conv_rows; r++) { rows_old[r].kind = 0xFF; shadow_invalidate(SLOT_CONV + r); }
+    conv_dirty = 1; conv_full = 1;
+}
+
+void gui_set_bubble_style(int radius, int tail_len, int tail_rows, int tail_top)
+{
+    if (radius < 0) radius = 0;
+    if (radius > 7) radius = 7;
+    if (tail_len < 0) tail_len = 0;
+    if (tail_len > 8) tail_len = 8;
+    if (tail_rows < 1) tail_rows = 1;
+    if (tail_rows > 8) tail_rows = 8;
+    bub_radius = radius; bub_tail_len = tail_len; bub_tail_rows = tail_rows; bub_tail_top = tail_top ? 1 : 0;
+    build_bubble_glyphs();
+}
+
+void gui_set_bubble_look(int pad, int aa)
+{
+    int i;
+    bub_pad = pad ? 1 : 0; bub_aa = aa ? 1 : 0;
+    row_h = 8 + 2 * bub_pad;
+    conv_rows = (int)((ULONG)CONV_H / (ULONG)row_h);
+    for (i = 0; i < CONV_ROWS; i++) rows_old[i].kind = 0xFF;
+    for (i = 0; i < CONV_ROWS; i++) shadow_invalidate(SLOT_CONV + i);
+    build_bubble_glyphs();
+    conv_scroll = 0;
 }
 
 void gui_set_text_mode(int mode)
@@ -1060,7 +1198,7 @@ void gui_set_text_mode(int mode)
     if (mode == text_mode) return;
     text_mode = mode;
     for (i = 0; i < SHADOW_CELLS; i++) shadow[3 * i + 2] = 0xFF;    /* the symbols differ between the paths */
-    for (i = 0; i < CONV_ROWS; i++) rows_old[i].kind = 0xFF;
+    for (i = 0; i < conv_rows; i++) rows_old[i].kind = 0xFF;
     for (i = 0; i < nchats; i++) chats[i].dirty = 1;
     hdr_dirty = list_dirty_all = conv_dirty = input_dirty = status_dirty = 1; conv_full = 1;
 }
@@ -1136,7 +1274,7 @@ int gui_pump(LONG key)
         } else if (mx >= CONV_COL * 8 && my >= INPUT_Y0 && my < INPUT_Y0 + INPUT_H) {
             if (focus != 1) { focus = 1; input_dirty = 1; status_dirty = 1; }
         } else if (mx >= CONV_COL * 8 && my >= CONV_Y0 && my < CONV_Y0 + CONV_H) {
-            scroll_conv(my < CONV_Y0 + CONV_H / 2 ? CONV_ROWS - 1 : -(CONV_ROWS - 1));   /* upper half: a page back in time, lower half: forward */
+            scroll_conv(my < CONV_Y0 + CONV_H / 2 ? conv_rows - 1 : -(conv_rows - 1));   /* upper half: a page back in time, lower half: forward */
         }
         return GUI_ACT_NONE;
     }
@@ -1147,12 +1285,12 @@ int gui_pump(LONG key)
         case 0x50: case SCR_KEY_HELP: help_open = 1; help_dirty = 1; return GUI_ACT_NONE;          /* F1, Help */
         case 0x51: insert_mode = !insert_mode; input_dirty = 1; return GUI_ACT_NONE;                 /* F2 */
         case SCR_KEY_UP:
-            if (shift) scroll_conv(CONV_ROWS - 1);
+            if (shift) scroll_conv(conv_rows - 1);
             else if (focus == 0) { int p = order_pos(cur_chat), before = cur_chat; select_pos(p - 1); if (cur_chat != before) { action_chat = cur_chat; return GUI_ACT_SWITCH; } }
             else scroll_conv(1);
             return GUI_ACT_NONE;
         case SCR_KEY_DOWN:
-            if (shift) scroll_conv(-(CONV_ROWS - 1));
+            if (shift) scroll_conv(-(conv_rows - 1));
             else if (focus == 0) { int p = order_pos(cur_chat), before = cur_chat; select_pos(p + 1); if (cur_chat != before) { action_chat = cur_chat; return GUI_ACT_SWITCH; } }
             else scroll_conv(-1);
             return GUI_ACT_NONE;
@@ -1223,10 +1361,11 @@ int gui_init(void *arena, ULONG size)
     input_len = cursor = input_win = 0; outgoing_len = 0;
     conv_id = 0; conv_len = 0; rows_drawn = 0; scroll_count = 0;
     conn_state = GUI_CONN_OFFLINE; conn_detail_len = 0; clk_hh = -1; today_day = 0;
-    for (i = 0; i < CONV_ROWS; i++) rows_old[i].kind = 0xFF;
+    for (i = 0; i < conv_rows; i++) rows_old[i].kind = 0xFF;
     for (i = 0; i < GUI_MAX_CHATS; i++) chats[i].used = 0;
     shadow_init(); blit_pending = 0;
     if (scr_font_glyphs(&lo, &hi, &cd, &mod, &cl)) font8_load(lo, hi, cd, mod, cl); else font8_load_symbols();
+    gui_set_bubble_look(bub_pad, bub_aa);              /* also builds the corner and tail glyphs for the current style */
     depth = scr_planes(planes, 8, &bpr);
     if (depth > 0) ftext_init(planes, depth, bpr);
     text_mode = ftext_ready() ? GUI_TEXT_FAST : GUI_TEXT_OS;

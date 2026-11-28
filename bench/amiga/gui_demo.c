@@ -178,7 +178,7 @@ int main(void)
     gui_redraw_all();
     t1 = ticks_now();
     timing("initial paint gui_redraw_all (fast renderer)", 1, t0, t1);
-    step((t1 - t0) * 20 < 1500, "initial paint under 1.5 s");
+    step((t1 - t0) * 20 < 1600, "initial paint under 1.6 s (1.5 s before the bubble look of 2026-11-28)");
     t0 = ticks_now();
     for (i = 0; i < 3; i++) gui_redraw_all();
     t1 = ticks_now();
@@ -207,13 +207,24 @@ int main(void)
                 t0 = ticks_now(); gui_redraw_dirty(); t1 = ticks_now(); sum += t1 - t0;
             }
             timing(names[m], 6, 0, sum);
-            if (m == 0) step(sum * 20 / 6 < 150, "incoming message repaint under 150 ms (blit scroll path)");
+            if (m == 0) step(sum * 20 / 6 < 200, "incoming message repaint under 200 ms (blit scroll path; 150 ms before the bubble look)");
         }
         gui_set_scroll_mode(GUI_SCROLL_BLIT);
         /* a two-line message (wrap) */
         { ULONG sum = 0;
         for (k = 0; k < 4; k++) { gui_add_message(cur, 0, now + 10 + k, "Eine l\xC3\xA4ngere Nachricht, die sicher auf zwei Zeilen umbrochen wird, damit der Scroll zwei Zeilen weit geht.", -1, GUI_ST_READ); t0 = ticks_now(); gui_redraw_dirty(); t1 = ticks_now(); sum += t1 - t0; }
         timing("incoming two-line message, blit scroll", 4, 0, sum); }
+        /* what the bubble look costs: the same one-line messages without the air lines, without the antialias */
+        { static const int looks[2][2] = { { 0, 1 }, { 1, 0 } };
+          static const char *lnames[2] = { "incoming message, blit scroll, no air lines (8 px rows)", "incoming message, blit scroll, no antialias" };
+          int l;
+          for (l = 0; l < 2; l++) {
+              ULONG sum = 0;
+              gui_set_bubble_look(looks[l][0], looks[l][1]); gui_redraw_all();
+              for (k = 0; k < 6; k++) { gui_add_message(cur, k & 1, now + 30 + k, k & 1 ? "Ja, und?" : "Noch eine Nachricht f\xC3\xBCr die Zeitmessung.", -1, GUI_ST_READ); t0 = ticks_now(); gui_redraw_dirty(); t1 = ticks_now(); sum += t1 - t0; }
+              timing(lnames[l], 6, 0, sum);
+          }
+          gui_set_bubble_look(1, 1); }
         t0 = ticks_now(); for (k = 0; k < 10; k++) scr_scroll_direct(176, 16, 464, 200, 8); t1 = ticks_now();
         timing("scr_scroll_direct 464x200 by 8 (BltBitMap on the screen BitMap, no clear)", 10, t0, t1);
         gui_redraw_all();

@@ -90,6 +90,14 @@ void  gui_set_text_mode(int mode);                          /* GUI_TEXT_FAST (de
 int   gui_text_mode(void);
 void  gui_set_scroll_mode(int mode);                        /* GUI_SCROLL_* (default GUI_SCROLL_BLIT) */
 int   gui_last_scrolled(void);                              /* 1 when the last gui_redraw_dirty scrolled the pane */
+/* bubble shape: corners rounded by `radius` pixels (0 = square, 3..4 look round on the 0.52:1 hires pixel), a tail
+ * of tail_len pixels (0 = the small 4-pixel tail) over tail_rows pixel rows at the bottom corner (tail_top = 1: at
+ * the top corner). Changes the symbol glyphs 0x10..0x19 and repaints the conversation on the next redraw. */
+void  gui_set_bubble_style(int radius, int tail_len, int tail_rows, int tail_top);
+/* pad = 1: one pixel row of air above and below the text inside a bubble (the conversation then has 20 rows of
+ * 10 px instead of 25 of 8); aa = 1: the stair pixels of the corners and tails get a colour between bubble and
+ * background (pens 8 and 13). */
+void  gui_set_bubble_look(int pad, int aa);
 
 /* ---- text helpers (also used by the test) ---------------------------------------------------------- */
 int   gui_utf8_to_latin1(const UBYTE *s, int n, UBYTE *out, int cap);   /* returns the Latin-1 length */

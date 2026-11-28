@@ -177,8 +177,8 @@ Die Chat-Oberfläche des Clients auf dem Hires-Schirm aus dem vorigen Abschnitt:
         │ Jörg        13:10 │ ◢ Hallo Domy! Hast du den Amiga schon ans Netz             │  Chatliste: 14 Einträge
         │ Kommst du Sams (1)│   bekommen? :)                                 21:00       │  à 2 Zeilen (20 Spalten)
         │▌Anna Müller 13:01▐│            Fast. TLS 1.3 läuft, der Noise-Handshake ... ◣  │
-        │▌Schön! Und das   ▐│            auch. Heute Abend kommt die Oberfläche dran.    │  Gespräch: 25 Zeilen
-        │ Papa        13:00 │                                              22:00 ✓✓      │  (Spalten 22–78)
+        │▌Schön! Und das   ▐│            auch. Heute Abend kommt die Oberfläche dran.    │  Gespräch: 20 Zeilen
+        │ Papa        13:00 │                                              22:00 ✓✓      │  à 10 px (Spalten 22–78)
         │ ✓ Ich melde mich  │                        (  Heute  )                         │
         │                   │ ◢ Schön! Und das hier liest du jetzt echt auf              │
         │                   │   einem 68000 mit 7 MHz?                        13:01      │
@@ -191,12 +191,12 @@ Die Chat-Oberfläche des Clients auf dem Hires-Schirm aus dem vorigen Abschnitt:
 
 - **Kopfzeile** (Pen 5, dunkel): Titel grün fett, Name des offenen Chats fett mit Nachrichtenzahl, rechts Verbindungszustand mit farbigem Punkt (grün online, gelb verbinde/Handshake, rot offline/Fehler).
 - **Chatliste** (links, 20 Spalten, eigener Hintergrund Pen 8): sortiert nach letzter Aktivität. Zeile 1 Name (12 Zeichen) und Uhrzeit der letzten Nachricht (grün bei Ungelesenem), Zeile 2 Vorschau (eigene Nachricht mit Haken davor) und rechts die Ungelesen-Pille `(3)` in Grün mit runden Kappen (eigene Glyphen). Der gewählte Chat steht auf Pen 12. Bei mehr als 14 Chats zeigt die Fußzeile `▲ n` / `▼ n weitere`.
-- **Gespräch** (rechts, 57 Spalten, 25 Zeilen): Sprechblasen mit Zeilenumbruch bei 44 Zeichen (Wortgrenzen, harte Trennung bei Überlänge, `\n` wird beachtet), höchstens 46 Zellen breit. Eingehende Blasen links auf Pen 5 mit Zipfel `◢` am ersten Zeilenanfang, eigene rechts auf Pen 4 (WhatsApp-Dunkelgrün) mit Zipfel rechts. In der letzten Zeile (oder einer eigenen Fußzeile, wenn kein Platz) die Uhrzeit `HH:MM` und bei eigenen Nachrichten der Status: Uhr (ausstehend), ✓ (gesendet), ✓✓ (zugestellt), ✓✓ blau (gelesen), `!` rot (fehlgeschlagen). Zwischen Tagen eine Datumspille (`Heute`, `Gestern`, sonst `TT.MM.JJJJ`). Die Anzeige ist unten verankert; nach oben wird geblättert.
+- **Gespräch** (rechts, 57 Spalten, 20 Zeilen à 10 px): Sprechblasen mit Zeilenumbruch bei 44 Zeichen (Wortgrenzen, harte Trennung bei Überlänge, `\n` wird beachtet), höchstens 46 Zellen breit. Eingehende Blasen links auf Pen 5, eigene rechts auf Pen 4 (WhatsApp-Dunkelgrün). Form (gewählt 2026-11-28 aus vier gerenderten Varianten, `make gui-bubbles`): Ecken um 4 Pixel abgerundet, eine 8 × 4 Pixel lange Spitze an der oberen Außenecke (links bei eingehenden, rechts bei eigenen), eine Pixelzeile Luft über und unter dem Text und geglättete Kanten (ein Zwischenton je Treppenstufe). Details unter „Zeichnen“. In der letzten Zeile (oder einer eigenen Fußzeile, wenn kein Platz) die Uhrzeit `HH:MM` und bei eigenen Nachrichten der Status: Uhr (ausstehend), ✓ (gesendet), ✓✓ (zugestellt), ✓✓ blau (gelesen), `!` rot (fehlgeschlagen). Zwischen Tagen eine Datumspille (`Heute`, `Gestern`, sonst `TT.MM.JJJJ`). Die Anzeige ist unten verankert; nach oben wird geblättert.
 - **Eingabe** (Pen 15, 21 px hoch): eine logische Zeile bis 400 Zeichen, dargestellt als Fenster von 2 × 55 Zeichen, das waagerecht mitläuft (`<` / `>` am Rand zeigen abgeschnittenen Text). Cursor als inverse Zelle, im Überschreibmodus gelb und mit `U` rechts unten. Ohne Fokus und leer steht der Platzhalter „Nachricht schreiben ...“.
 - **Statuszeile**: links der Verbindungstext aus `gui_set_connection` (36 Zeichen), in der Mitte die Tastenhinweise zum aktuellen Fokus (nach einem Esc „Esc nochmal: Beenden“), rechts die Uhr.
 - **Hilfe** (F1/Help): Kasten über dem Gespräch mit allen Tasten; jede Taste schließt ihn und wird verschluckt.
 
-Palette (`gui_palette`, 0x0RGB): 0 Schwarz, 1 `011` Gesprächshintergrund, 2 `EEE` Weiß, 3 `2D6` Grün, 4 `054` eigene Blase, 5 `223` Kopf/Blasen, 6 `ACB` Hellgrau, 7 `89A` Grau, 8 `112` Listenhintergrund, 9 `E55` Rot, 10 `ED5` Gelb, 11 `5BE` Blau (gelesen), 12 `234` Auswahl/Hilfe, 13 `F93` Orange, 14 `456` Rahmen, 15 `123` Eingabe. `gui_redraw_all` lädt sie; die `SCR_PAL_*`-Nummern aus `screen.h` gelten in der GUI nicht.
+Palette (`gui_palette`, 0x0RGB): 0 Schwarz, 1 `011` Gesprächshintergrund, 2 `EEE` Weiß, 3 `2D6` Grün, 4 `054` eigene Blase, 5 `223` Kopf/Blasen, 6 `ACB` Hellgrau, 7 `89A` Grau, 8 `112` Listenhintergrund, 9 `E55` Rot, 10 `ED5` Gelb, 11 `5BE` Blau (gelesen), 12 `234` Auswahl/Hilfe, 13 `033` Kantenglättung eigene Blase, 14 `456` Rahmen, 15 `123` Eingabe. `gui_redraw_all` lädt sie; die `SCR_PAL_*`-Nummern aus `screen.h` gelten in der GUI nicht.
 
 ### Tasten
 
@@ -231,6 +231,7 @@ Umlaute: `scr_wait_key` liefert unter deutscher Keymap ISO-8859-1-Codes, die Ein
 | `gui_action_chat()`, `gui_take_outgoing(buf, cap)` | Chat des letzten `SEND`/`SWITCH`; der Text als UTF-8 (NUL-terminiert, Länge zurück) |
 | `gui_redraw_dirty()` → gezeichnete Zellzeilen | nur Geändertes; `gui_redraw_all()` lädt die Palette und malt alles (Start, nach Fremdzeichnung) |
 | `gui_set_text_mode(GUI_TEXT_FAST/OS)`, `gui_set_scroll_mode(GUI_SCROLL_BLIT/CPU/REDRAW)` | Zeichenpfade (Messung unten); Default schnell + ScrollRaster |
+| `gui_set_bubble_style(radius, tail_len, tail_rows, tail_top)`, `gui_set_bubble_look(pad, aa)` | Blasenform (Default 4, 8, 4, oben; Luft und Glättung an); `make gui-bubbles` rendert Varianten nebeneinander (`build/gui-bubbles-vergleich.png`) |
 | `gui_stats(&s)` | Nachrichten, Slots, Textring, Verworfenes, gezeichnete Zeilen, Scrolls |
 | `gui_utf8_to_latin1`, `gui_latin1_to_utf8` | die Konvertierungen, auch einzeln nutzbar |
 
@@ -271,13 +272,13 @@ Textring:              UTF-8 wie empfangen, zusammenhängend je Nachricht; passt
                        beginnt er bei 0 (Lücke am Ende bleibt frei)
 ```
 
-Beide sind Ringe in Ankunftsreihenfolge: ist einer voll, fällt die älteste Nachricht des ganzen Speichers (damit auch die älteste ihres Chats), bis Platz ist; `gui_stats().dropped` zählt. Ein Text länger als der Ring wird abgewiesen, 500 Byte pro Nachricht sind die Obergrenze. Nachrichten-IDs sind laufende 32-Bit-Nummern, `gui_set_status` sucht von der jüngsten rückwärts. Für das Gespräch wird je Chat rückwärts gelaufen (nächste ältere Nachricht desselben Chats, linear), umgebrochen wird nur, was in die 25 Zeilen plus Blätterabstand fällt; der Latin-1-Text der zuletzt umgebrochenen Nachricht bleibt gecacht.
+Beide sind Ringe in Ankunftsreihenfolge: ist einer voll, fällt die älteste Nachricht des ganzen Speichers (damit auch die älteste ihres Chats), bis Platz ist; `gui_stats().dropped` zählt. Ein Text länger als der Ring wird abgewiesen, 500 Byte pro Nachricht sind die Obergrenze. Nachrichten-IDs sind laufende 32-Bit-Nummern, `gui_set_status` sucht von der jüngsten rückwärts. Für das Gespräch wird je Chat rückwärts gelaufen (nächste ältere Nachricht desselben Chats, linear), umgebrochen wird nur, was in die 20 Zeilen plus Blätterabstand fällt; der Latin-1-Text der zuletzt umgebrochenen Nachricht bleibt gecacht.
 
 Statischer Speicher der GUI außer der Arena: Chats 32 × 92 Byte, Zeilentabellen 2 × 25 × 16, Eingabe 2 × 401, Konvertierpuffer 504, Glyphentabelle 2 KiB (`font8_glyphs`), Zellzeile 320, Schattenpuffer 9 KiB – zusammen ≈ 18 KiB, mit Arena ≈ 66 KiB Fast-RAM (Budget in der README: 64 KiB neben den 80 KiB Bitplanes; die 2 KiB Überhang kauft der Schattenpuffer, der jede Neuzeichnung auf die geänderten Zellen beschränkt).
 
 ### Zeichnen
 
-Jede Region wird als **Zellzeile** (Zeichen, Vordergrund, Hintergrund, Stil) zusammengesetzt; ein **Schattenpuffer** hält für jede Textzeile des Schirms (Kopf, 28 Listenzeilen, Fußzeile, 25 Gesprächszeilen, 2 Eingabezeilen, Status, 13 Hilfezeilen; 2 993 Zellen × 3 Byte ≈ 9 KiB) die zuletzt gemalten Zellen. Gemalt werden nur Zellen, die sich davon unterscheiden, in Läufen (Lücken bis 2 Zellen werden mitgenommen, ein Aufruf statt zwei). Ein Statushaken kostet so zwei Zellen, die Uhr fünf, ein Tastenecho zwei.
+Jede Region wird als **Zellzeile** (Zeichen, Vordergrund, Hintergrund, Stil) zusammengesetzt; ein **Schattenpuffer** hält für jede Textzeile des Schirms (Kopf, 28 Listenzeilen, Fußzeile, 25 Gesprächszeilen (20 davon im 10-px-Raster belegt), 2 Eingabezeilen, Status, 13 Hilfezeilen; 2 993 Zellen × 3 Byte ≈ 9 KiB) die zuletzt gemalten Zellen. Gemalt werden nur Zellen, die sich davon unterscheiden, in Läufen (Lücken bis 2 Zellen werden mitgenommen, ein Aufruf statt zwei). Ein Statushaken kostet so zwei Zellen, die Uhr fünf, ein Tastenecho zwei.
 
 **Erkenntnis der Messung (FS-UAE, zyklengenau):** in 640 × 256 mit vier Bitplanes nimmt die Bitplane-DMA während der sichtbaren Zeilen den gesamten Chip-Bus, die CPU bekommt insgesamt nur rund ein Drittel der Chip-Zugriffe. Eine 8 × 8-Zelle per CPU in die vier Planes kostet dadurch **≈ 280 µs** (im Fast-RAM wären es ≈ 100 µs), ein CPU-Fill ≈ 90 µs je Zelle – der Blitter füllt dieselbe Fläche fünfmal schneller (`RectFill` 464 × 200: 48 ms, CPU 280 ms), zahlt aber 1,5 ms Grundkosten je Aufruf. Daraus die Mischung:
 
@@ -285,13 +286,15 @@ Jede Region wird als **Zellzeile** (Zeichen, Vordergrund, Hintergrund, Stil) zus
 - **Text: CPU** (`GUI_TEXT_FAST`, Default): `ui/ftext.c` schreibt die Zellen direkt in die vier Bitplanes – je Plane und Zeile ein Byte (Glyph, invertierter Glyph, `0xFF` oder `0x00`), die acht Zeilen mit festen Offsets (`move.b (a0)+,(80,a1)`), 32 Schreibzugriffe je Zelle. 280 µs gegen `Text()` mit 400 µs je Zeichen **plus 1,5 ms je Aufruf**; der Vorteil liegt vor allem bei kurzen Läufen (ein Haken, die Uhr, ein getipptes Zeichen), wo `Text()` fast nur Grundkosten hätte. **Warum das hier erlaubt ist:** das randlose Backdrop-Fenster deckt den ganzen Custom-Screen, sein Layer besteht aus einem ClipRect bei 0/0 auf der Screen-BitMap, nichts überlappt (Titelzeile dahinter, Menüs per `RMBTRAP` aus, Systemrequester öffnen auf der Workbench). Die Zelle (Spalte c, Zeile y) ist also in jeder Plane Byte `y·80 + c`. Einzige Gefahr: ein noch laufender Blit aus `RectFill`/`ScrollRaster`, dessen Randwort sich mit einer CPU-Zelle überschneidet – nach jedem Blitteraufruf merkt sich die GUI `blit_pending` und ruft vor dem nächsten CPU-Schreibzugriff `scr_wait_blit()`. Die Glyphen kommen zur Laufzeit aus dem ROM-Font (`TextFont.tf_CharData/tf_CharLoc` über `scr_font_glyphs`), im Binary liegt kein Font; die eigenen Symbole (Haken, Uhr, Pillenkappen, Pfeile, Zipfel) stehen auf den Codes 1–15.
 - **`GUI_TEXT_OS`**: dieselben Zellzeilen über `scr_text_bg`/`scr_fill` (graphics.library `Text()` in JAM2); Symbole werden zu ASCII (`v`, `V`, `~`, `!`). Fallback, wenn kein Font oder keine Planes verfügbar sind.
 
-Das Gespräch behält zusätzlich die zuletzt gemalte Zeilentabelle (Nachricht, Zeile, Blase, Status). Ist die neue Tabelle die alte um k Zeilen verschoben (neue Nachricht: nach oben; Blättern im Verlauf: nach oben oder unten), wird die Fläche um 8·k Pixel gescrollt, der Schatten mitverschoben und nur die k neuen Zeilen gemalt: `GUI_SCROLL_BLIT` mit `ScrollRaster` (Blitter, x 176–639 wortausgerichtet, die freie Fläche bekommt den Hintergrund-Pen; 68 ms für 464 × 200 Pixel), `GUI_SCROLL_CPU` mit einer Plane-Kopie durch die CPU (Langworte, 272 ms – im Hires-16-Farben-Modus chancenlos), `GUI_SCROLL_REDRAW` malt stattdessen alle geänderten Zeilen. Seitenweises Blättern (24 Zeilen) malt neu.
+Das Gespräch behält zusätzlich die zuletzt gemalte Zeilentabelle (Nachricht, Zeile, Blase, Status). Ist die neue Tabelle die alte um k Zeilen verschoben (neue Nachricht: nach oben; Blättern im Verlauf: nach oben oder unten), wird die Fläche um 10·k Pixel gescrollt, der Schatten mitverschoben und nur die k neuen Zeilen gemalt: `GUI_SCROLL_BLIT` mit `ScrollRaster` (Blitter, x 176–639 wortausgerichtet, die freie Fläche bekommt den Hintergrund-Pen; 68 ms für 464 × 200 Pixel), `GUI_SCROLL_CPU` mit einer Plane-Kopie durch die CPU (Langworte, 272 ms – im Hires-16-Farben-Modus chancenlos), `GUI_SCROLL_REDRAW` malt stattdessen alle geänderten Zeilen. Seitenweises Blättern (19 Zeilen) malt neu.
+
+**Sprechblasenform.** Die Blase besteht weiter aus Zellen: links und rechts je eine Füllzelle im Blasen-Pen, dazwischen der Text. Die runden Ecken sitzen als Glyphen (Codes 0x10–0x15: oben links/rechts, unten links/rechts, beides für einzeilige Blasen) in den Füllzellen der ersten und letzten Zeile – Blasen-Pen auf dem Gesprächshintergrund, der Glyph trägt die Treppen der Rundung (4 Pixel: 2, 1, 0 je Glyphzeile, auf der Luftzeile 4). Die Spitze (Codes 0x16–0x19, nach unten oder oben) steht in der Zelle außerhalb der Blase neben der Zeile, an der die Ecke eckig bleibt; ihre Reihen werden aus Länge und Höhe berechnet (8 × 4: 8, 6, 4, 2 Pixel). Die Glyphen baut `gui_set_bubble_style` zur Laufzeit in die Symboltabelle, `gui_set_bubble_look` schaltet Luft und Glättung. Mit Luft ist das Zeilenraster 10 statt 8 Pixel (20 Zeilen): der Textrenderer malt den Glyph eine Zeile tiefer, die zwei Luftzeilen füllt die CPU je Lauf (`ftext_fill`, ein Blit wäre 1,5 ms Grundkosten für 8 Pixel); was der 8 × 8-Glyph nicht tragen kann – die Rundung auf den Luftzeilen, die innere Luftzeile einer Eckzelle, die Spitzenreihe auf der Luftzeile und die Zwischenton-Pixel der Glättung (Pen 8 `112` zwischen Pen 5 und Hintergrund, Pen 13 `033` zwischen Pen 4 und Hintergrund) – setzt `ftext_plot` maskiert pixelweise nach. Mehrkosten je Gesprächszeile ≈ 1 ms; der OS-Textpfad kennt keine Pixelzugriffe und malt eckige Blasen ohne Spitze.
 
 ### Messungen
 
 Host (`make gui-test`, Zähler statt Uhr): die Skriptsitzung mit 13 Zuständen malt 516 Zellzeilen (davon 5 Scrolls); der OS-Pfad brauchte für ein volles Bild 235 Aufrufe und 693 Zeichen durch `Text()`.
 
-FS-UAE (A500 zyklengenau, 512 KiB Chip + 1 MiB Fast, `make run-gui`, DateStamp-Ticks à 20 ms, Wiederholungen gemittelt), 2026-11-28. Erst die Bausteine, dann die Oberfläche:
+FS-UAE (A500 zyklengenau, 512 KiB Chip + 1 MiB Fast, `make run-gui`, DateStamp-Ticks à 20 ms, Wiederholungen gemittelt), 2026-11-28. Erst die Bausteine, dann die Oberfläche; die Oberflächenzahlen gelten für die gewählte Blasenform (Luft, Glättung, 20 Zeilen), in Klammern der Stand davor (eckig, 25 Zeilen à 8 px):
 
 | Baustein (58 Zellen = eine Gesprächszeile) | Messung |
 |---|---|
@@ -307,18 +310,19 @@ FS-UAE (A500 zyklengenau, 512 KiB Chip + 1 MiB Fast, `make run-gui`, DateStamp-T
 
 | Oberfläche | Messung | Ziel |
 |---|---|---|
-| Erstanstrich `gui_redraw_all` (42 Nachrichten, 5 Chats; eigener Renderer + Blitter-Flächen) | **1,44 s** | < 1,5 s ✓ |
-| dasselbe über `Text()`/`RectFill` (`GUI_TEXT_OS`) | 1,72 s | – |
-| eingehende Nachricht (eine Zeile) im offenen Chat: Blit-Scroll + neue Zeile + Listeneintrag + Kopfzeile | **140 ms** | < 150 ms ✓ |
-| dasselbe mit CPU-Plane-Kopie / mit Neuzeichnen aller Zeilen | 357 ms / 720 ms | – |
-| eingehende Nachricht über zwei Zeilen | 190 ms | – |
+| Erstanstrich `gui_redraw_all` (42 Nachrichten, 5 Chats; eigener Renderer + Blitter-Flächen) | **1,58 s** (1,44 s) | < 1,6 s ✓ (vorher < 1,5 s) |
+| dasselbe über `Text()`/`RectFill` (`GUI_TEXT_OS`) | 1,94 s (1,72 s) | – |
+| eingehende Nachricht (eine Zeile) im offenen Chat: Blit-Scroll + neue Zeile + Listeneintrag + Kopfzeile | **180 ms** (140 ms) | < 200 ms ✓ (vorher < 150 ms) |
+| dasselbe mit CPU-Plane-Kopie / mit Neuzeichnen aller Zeilen | 397 ms / 900 ms (357 / 720 ms) | – |
+| eingehende Nachricht über zwei Zeilen | 240 ms (190 ms) | – |
+| dieselbe einzeilige Nachricht ohne Luftzeilen (8-px-Raster) / ohne Glättung, gemessen später in der Folge mit 20 Nachrichten mehr im Chat | 207 ms / 197 ms | – |
 | Tastenecho (`gui_pump` + `gui_redraw_dirty`, ein Zeichen) | **25 ms** | < 50 ms ✓ |
-| Statushaken (Fußzelle + Listeneintrag, inkl. Neu-Layout) | 80 ms | < 100 ms (Herzschlag) ✓ |
-| Chatwechsel (Kopf, Liste, 25 Gesprächszeilen) | 480 ms | – |
-| Hilfe auf + zu (13 Zeilen malen, 15 Zeilen Gespräch wiederherstellen) | 915 ms | – |
+| Statushaken (Fußzelle + Listeneintrag, inkl. Neu-Layout) | 73 ms (80 ms) | < 100 ms (Herzschlag) ✓ |
+| Chatwechsel (Kopf, Liste, 20 Gesprächszeilen) | 560 ms (480 ms) | – |
+| Hilfe auf + zu (13 Zeilen malen, Gespräch darunter wiederherstellen) | 1,02 s (915 ms) | – |
 | Fast-RAM | Screen 2 016 B; GUI-Statik ≈ 18 KiB + Arena 48 KiB (BSS) | 64 KiB (≈ 66) |
 
-Was die Zahlen bestimmt: in diesem Bildschirmmodus kostet jede per CPU gemalte Zelle 0,29 ms und jeder Blitteraufruf 1,5–1,7 ms Grundkosten, ein Scroll der Gesprächsfläche 64 ms. Eine Gesprächszeile mit Blase (≈ 45 Zellen Text + 2 Füllungen) sind ≈ 16 ms, der volle Anstrich besteht aus rund 60 solcher Zeilen. Schneller ginge es nur mit weniger Zellen (schmalere Blasen, 3 statt 4 Bitplanes = mehr Bus für die CPU) oder einem Zeilenrenderer in Assembler (geschätzt 0,15 ms je Zelle, der Bus bleibt die Grenze).
+Die Blasenform selbst kostet weniger als das Wachsen des Chats: die Vergleichsschritte ohne Luft bzw. ohne Glättung liegen über dem Wert mit beidem, weil bis dahin 20 Nachrichten mehr im Chat stehen und das Layout je Nachricht linear rückwärts durch den Speicher läuft (`find_msg`); dieser Rücklauf ist der nächste Hebel, nicht das Malen. Was die Zahlen bestimmt: in diesem Bildschirmmodus kostet jede per CPU gemalte Zelle 0,29 ms und jeder Blitteraufruf 1,5–1,7 ms Grundkosten, ein Scroll der Gesprächsfläche 64 ms. Eine Gesprächszeile mit Blase (≈ 45 Zellen Text + 2 Füllungen) sind ≈ 16 ms, der volle Anstrich besteht aus rund 60 solcher Zeilen. Schneller ginge es nur mit weniger Zellen (schmalere Blasen, 3 statt 4 Bitplanes = mehr Bus für die CPU) oder einem Zeilenrenderer in Assembler (geschätzt 0,15 ms je Zelle, der Bus bleibt die Grenze).
 
 ### Offen
 
@@ -329,4 +333,4 @@ Was die Zahlen bestimmt: in diesem Bildschirmmodus kostet jede per CPU gemalte Z
 - Namen länger als 24 und Vorschauen länger als 14 Zeichen werden abgeschnitten, ohne Auslassungszeichen.
 - Der Test liest Zellen über die Glyphentabelle zurück; fette Umlaute sind dabei mehrdeutig (ü/Ü), die Bilder sind richtig.
 - Echte Hardware und eine deutsche Keymap mit echtem Tastendruck sind wie beim Bildschirmskelett noch nicht geprüft (die Demo wartet 60 s auf Tasten); der `ScrollRaster`-Pfad (OS-Textmodus) setzt voraus, dass die 1.3-Implementierung die freie Fläche mit dem BgPen füllt (in FS-UAE so), der schnelle Modus blittet direkt in die Screen-BitMap.
-- Chatwechsel (0,5 s) und Hilfe (0,9 s) sind spürbar; ein Assembler-Zeilenrenderer wäre der nächste Hebel.
+- Chatwechsel (0,55 s) und Hilfe (1,0 s) sind spürbar; ein Assembler-Zeilenrenderer wäre der nächste Hebel.

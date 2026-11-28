@@ -50,7 +50,8 @@ static int key(LONG k) { scr_host_set_qualifier(0); return gui_pump(k); }
 static int skey(LONG k) { scr_host_set_qualifier(SCR_QUAL_SHIFT); int r = gui_pump(k); scr_host_set_qualifier(0); return r; }
 static void type_text(const char *latin1) { while (*latin1) key((UBYTE)*latin1++); }
 
-#define CONV_Y(row) (16 + 8 * (row))
+#define CONV_Y(row) (16 + 1 + 10 * (row))     /* conversation rows: 10 px pitch, the glyphs 1 px below the row top */
+#define CONV_LAST   19                           /* 200 px / 10 */
 #define LIST_Y(entry, line) (14 + 16 * (entry) + 8 * (line))
 
 static unsigned char arena[48 * 1024];
@@ -139,7 +140,7 @@ int main(int argc, char **argv)
     CHECK(row_has(0, LIST_Y(0, 0), 20, "13:16"), "time 13:16 (local) on entry 0: '%s'", row_text(0, LIST_Y(0, 0), 20));
     CHECK(row_has(0, LIST_Y(3, 1), 20, "# Ich melde"), "own preview with tick: '%s'", row_text(0, LIST_Y(3, 1), 20));
     /* conversation: last row carries the newest message with its time 13:01 */
-    CHECK(row_has(22, CONV_Y(24), 58, "13:01"), "newest message at the bottom: '%s'", row_text(22, CONV_Y(24), 58));
+    CHECK(row_has(22, CONV_Y(CONV_LAST), 58, "13:01"), "newest message at the bottom: '%s'", row_text(22, CONV_Y(CONV_LAST), 58));
     CHECK(screen_has("Heute") && screen_has("Gestern"), "date separators Heute/Gestern");
     CHECK(screen_has("Oberfl\xE4" "che dran."), "own message text visible");
     CHECK(row_has(22, 225, 57, "Nachricht schreiben"), "placeholder in the input box when the list has focus: '%s'", row_text(22, 225, 57));
@@ -174,7 +175,7 @@ int main(int argc, char **argv)
     gui_redraw_dirty();
     CHECK(gui_last_scrolled(), "a new message scrolls the pane (blit path)");
     shot("sent-pending");
-    CHECK(row_has(22, CONV_Y(24), 58, "gr\xFC\xDF" "e vom 68000-Amiga"), "own message at the bottom: '%s'", row_text(22, CONV_Y(24), 58));
+    CHECK(row_has(22, CONV_Y(CONV_LAST), 58, "gr\xFC\xDF" "e vom 68000-Amiga"), "own message at the bottom: '%s'", row_text(22, CONV_Y(CONV_LAST), 58));
     gui_set_status(a, idx, GUI_ST_SENT); gui_redraw_dirty();
     gui_set_status(a, idx, GUI_ST_DELIVERED); gui_redraw_dirty();
     gui_set_status(a, idx, GUI_ST_READ);
@@ -208,7 +209,7 @@ int main(int argc, char **argv)
     gui_redraw_dirty();
     shot("group");
     CHECK(row_has(22, 2, 40, "Amiga-Stammtisch N") && row_has(22, 2, 40, "rnber  3 Nachrichten"), "header group name (cut at 24 chars): '%s'", row_text(22, 2, 40));
-    CHECK(row_has(22, CONV_Y(24), 58, "Kuchen > ROMs"), "group last message: '%s'", row_text(22, CONV_Y(24), 58));
+    CHECK(row_has(22, CONV_Y(CONV_LAST), 58, "Kuchen > ROMs"), "group last message: '%s'", row_text(22, CONV_Y(CONV_LAST), 58));
 
     /* ---- long conversation, scrolling, newline and long word ---- */
     {
@@ -231,11 +232,11 @@ int main(int argc, char **argv)
         for (k = 0; k < 20; k++) gui_add_message(b, k & 1, base + 2000 + 30 * k, k & 1 ? "Ja." : "Und dann?", -1, GUI_ST_DELIVERED);
         gui_redraw_dirty();
         shot("long");
-        CHECK(row_has(22, CONV_Y(24), 58, "Ja."), "bottom row of the long chat: '%s'", row_text(22, CONV_Y(24), 58));
+        CHECK(row_has(22, CONV_Y(CONV_LAST), 58, "Ja."), "bottom row of the long chat: '%s'", row_text(22, CONV_Y(CONV_LAST), 58));
         key(9);                                     /* input focus: Up scrolls history */
         for (k = 0; k < 10; k++) key(SCR_KEY_RAW | SCR_KEY_UP);
         gui_redraw_dirty();
-        CHECK(!row_has(22, CONV_Y(24), 58, "Ja.") || row_has(22, CONV_Y(23), 58, "Und dann?"), "scrolled 10 lines up: '%s'", row_text(22, CONV_Y(24), 58));
+        CHECK(!row_has(22, CONV_Y(CONV_LAST), 58, "Ja.") || row_has(22, CONV_Y(CONV_LAST - 1), 58, "Und dann?"), "scrolled 10 lines up: '%s'", row_text(22, CONV_Y(CONV_LAST), 58));
         CHECK(gui_last_scrolled(), "scrolling the history line by line uses the scroll path (down shift)");
         skey(SCR_KEY_RAW | SCR_KEY_UP);             /* page up */
         gui_redraw_dirty();
@@ -247,7 +248,7 @@ int main(int argc, char **argv)
         CHECK(row_has(22, CONV_Y(0), 58, "Heute") || row_has(22, CONV_Y(1), 58, "Heute") || row_has(22, CONV_Y(0), 58, "13:"), "top of history reached: '%s' / '%s'", row_text(22, CONV_Y(0), 58), row_text(22, CONV_Y(1), 58));
         for (k = 0; k < 40; k++) skey(SCR_KEY_RAW | SCR_KEY_DOWN);
         gui_redraw_dirty();
-        CHECK(row_has(22, CONV_Y(24), 58, "Ja."), "back at the bottom: '%s'", row_text(22, CONV_Y(24), 58));
+        CHECK(row_has(22, CONV_Y(CONV_LAST), 58, "Ja."), "back at the bottom: '%s'", row_text(22, CONV_Y(CONV_LAST), 58));
     }
 
     /* ---- input overflow: more than two rows ---- */
@@ -276,7 +277,7 @@ int main(int argc, char **argv)
     CHECK(!gui_help_visible() && gui_input_length() == 0, "any key closes the help and is swallowed");
     gui_redraw_dirty();
     CHECK(!screen_has("Tachyon - Tasten"), "help gone after redraw");
-    CHECK(row_has(22, CONV_Y(24), 58, "Ja."), "conversation restored under the help box: '%s'", row_text(22, CONV_Y(24), 58));
+    CHECK(row_has(22, CONV_Y(CONV_LAST), 58, "Ja."), "conversation restored under the help box: '%s'", row_text(22, CONV_Y(CONV_LAST), 58));
 
     /* ---- quit paths ---- */
     act = key(27); CHECK(act == GUI_ACT_NONE, "first Esc arms");
@@ -294,17 +295,17 @@ int main(int argc, char **argv)
     gui_redraw_all();
     shot("os-text");
     CHECK(row_has(22, 2, 40, "J\xF6rg"), "OS path header: '%s'", row_text(22, 2, 40));
-    CHECK(row_has(22, CONV_Y(24), 58, "Ja."), "OS path bottom row: '%s'", row_text(22, CONV_Y(24), 58));
+    CHECK(row_has(22, CONV_Y(CONV_LAST), 58, "Ja."), "OS path bottom row: '%s'", row_text(22, CONV_Y(CONV_LAST), 58));
     gui_set_text_mode(GUI_TEXT_FAST);
     gui_redraw_dirty();                              /* the mode switch repaints everything; scrolling needs a valid row table */
     gui_set_scroll_mode(GUI_SCROLL_CPU);
     gui_add_message(b, 0, base + 3000, "CPU-Scroll", -1, GUI_ST_READ);
     gui_redraw_dirty();
-    CHECK(gui_last_scrolled() && row_has(22, CONV_Y(24), 58, "CPU-Scroll"), "CPU scroll path: '%s'", row_text(22, CONV_Y(24), 58));
+    CHECK(gui_last_scrolled() && row_has(22, CONV_Y(CONV_LAST), 58, "CPU-Scroll"), "CPU scroll path: '%s'", row_text(22, CONV_Y(CONV_LAST), 58));
     gui_set_scroll_mode(GUI_SCROLL_REDRAW);
     gui_add_message(b, 1, base + 3060, "Redraw", -1, GUI_ST_SENT);
     gui_redraw_dirty();
-    CHECK(!gui_last_scrolled() && row_has(22, CONV_Y(24), 58, "Redraw"), "redraw path: '%s'", row_text(22, CONV_Y(24), 58));
+    CHECK(!gui_last_scrolled() && row_has(22, CONV_Y(CONV_LAST), 58, "Redraw"), "redraw path: '%s'", row_text(22, CONV_Y(CONV_LAST), 58));
     gui_set_scroll_mode(GUI_SCROLL_BLIT);
 
     /* ---- arena exhaustion ---- */
@@ -328,7 +329,7 @@ int main(int argc, char **argv)
         CHECK(gui_chat_messages(a) + gui_chat_messages(b) + gui_chat_messages(c) + gui_chat_messages(d) == 768, "per-chat counts sum to the ring: %d %d %d %d", gui_chat_messages(a), gui_chat_messages(b), gui_chat_messages(c), gui_chat_messages(d));
         gui_select_chat(c);
         gui_redraw_dirty();
-        CHECK(row_has(22, CONV_Y(24), 58, "kurz"), "newest short message visible after exhaustion: '%s'", row_text(22, CONV_Y(24), 58));
+        CHECK(row_has(22, CONV_Y(CONV_LAST), 58, "kurz"), "newest short message visible after exhaustion: '%s'", row_text(22, CONV_Y(CONV_LAST), 58));
         shot("exhausted");
         /* a text longer than the whole ring is refused, an empty text is fine */
         CHECK(gui_add_message(c, 0, base + 9000, "", 0, GUI_ST_READ) != 0, "empty text stored");
