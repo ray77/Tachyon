@@ -52,7 +52,7 @@ Kosten: 3–4 Leitern (23–31 s) für X3DH, dann für die erste Nachricht ein R
 - **Status-Broadcasts, App-Daten, Anrufe:** `<status from=status@broadcast type=media participant=…>` (Status-Medien von Kontakten), `<appdata>` und `<call>` werden wie bei whatsmeow (`client.go`: „status“ und „appdata“ auf demselben Handler wie „message“) mit `<ack class=status id to=status@broadcast participant type=media/>` **quittiert, nicht entschlüsselt** (Logzeile „status: … acknowledged, not decrypted“). Unquittiert liefert der Server sie bei jeder Verbindung erneut (`offline=3`, dann `4`) und **hält alle dahinter wartenden `<message>`/`<receipt>` zurück** – Versuche 11/12: Vorschau `message=2` bzw. `5`, angekommen nur dieselben fünf Status-Stanzas, kein `<offline>`-Marker. Simulator: eine Status-Stanza im Offline-Stapel, Ack-Form geprüft.
 - **Lange Server-Nachrichten:** der Server packt viele Frames in eine WebSocket-Nachricht; der Offline-Stapel nach `<active/>` war im ersten Live-Versuch **170 698 Byte** (29 Stanzas), darin **ein einzelner Frame von 166 584 Byte** (die History-/App-State-Stanza des Telefons; sie kommt bei jedem Login wieder, bis sie bestätigt ist). `ws.c` liefert eine lange Nachricht stückweise (`stream`/`msg_partial`): `recv_frame()` nimmt vollständige WA-Frames vorne aus dem **176-KiB-Nachrichtenpuffer** (`WA_PROBE_MSGBUF`), schiebt den Rest nach unten und liest weiter. Ein Frame wird **an Ort und Stelle entschlüsselt** (GCM prüft das Tag über den ganzen Chiffretext, dann läuft der Zählerstrom byteweise darüber; kein zweiter 176-KiB-Puffer) und direkt aus dem Nachrichtenpuffer decodiert. Nur ein Frame länger als der Puffer wird übersprungen und der Noise-Lesezähler um eins weitergestellt, damit die Frames danach noch entschlüsseln (bestätigen lässt er sich nicht; der Server schickt ihn beim nächsten Login wieder). Ein Frame länger als ein TLS-Record meldet seinen Fortschritt alle 32 KB und, wenn die Leitung still wird, alle 10 s den Stand (`ws: the line is quiet with … of … bytes`) – die Stall-Diagnose nach Versuch 4. Nach `<active/>` wird der Offline-Stapel zuerst abgearbeitet (jedes Stanza bestätigt oder entschlüsselt), bis `<ib><offline count/></ib>` kommt oder die Leitung 8 s still ist (45 s, sobald `offline_preview` Stanzas angekündigt hat) – still heißt **keine Bytes**, nicht „kein vollständiges Stanza“: der 166-KB-Frame braucht auf dem 68000 rund 50 s (TLS-Entschlüsselung ≈ 3 KB/s), und die Live-Versuche 4 und 5 endeten, weil die Schleife nach 45 s ohne fertiges Stanza aufgab und dann Schlüssel rechnete, während der Frame noch hereinlief. Getippte Zeilen gehen auch während des Stapels sofort hinaus (whatsmeow sendet jederzeit; Live-Versuch 9: „senden dauert sehr lange“, als die erste Zeile 60–105 s auf Stapel-Stille und Vorrechnung wartete). Die **Leerlaufarbeit** – Schlüsselmaterial für den nächsten Start (19 s), die nächste Prekey-Charge (41 s) – läuft in der Chat-Schleife, sobald 15 s nichts getippt und nichts (außer Ping-Antworten) empfangen wurde, spätestens 90 s vor dem Ende der Online-Zeit; nie vor einer getippten Zeile. Simulator-Szenario F stellt eine 58-KB-Nachricht mit einer 40-KB-Stanza nach (in 8-KiB-Stücken geliefert, decodiert, bestätigt), G eine 218-KB-Nachricht mit einem 200-KB-Frame (übersprungen, die sechs Stanzas dahinter bestätigt).
 - **Keepalive:** ab `<success>` alle 20 s `<iq xmlns=w:p type=get><ping/></iq>` (`keepalive_due`), aus jedem Wartepunkt, aus dem Heartbeat-Poll während der Rechnungen und aus der Chat-Schleife – der Server setzte die Verbindung in vier Live-Versuchen 65–180 s nach `<active/>` zurück, solange nur WebSocket-Pongs hinausgingen (Versuch 7b).
-- **Zu lange Nachrichten:** ein `<enc>` länger als `SIG_BODY_MAX` + 160 Byte (6 KiB innerer Klartext; die History-Bootstrap-Nachricht des Telefons hat 166 KB) wird **bestätigt und verworfen**, ohne X3DH (sonst eine Minute Rechnung für eine Nachricht, die nicht passt); Zähler „too long“ in der RESULT-Zeile. Offline wartende Nachrichten (`offline`-Attribut) werden wie live entschlüsselt – die Antwort des Telefons auf unseren Text kommt genau so, beim nächsten Login.
+- **Zu lange Nachrichten:** ein `<enc>` länger als `SIG_BODY_MAX` + 160 Byte (6 KiB innerer Klartext; die History-Bootstrap-Nachricht des Telefons hat 166 KB) wird seit 84d3eed **an Ort und Stelle entschlüsselt** und, wenn es eine HistorySyncNotification mit Inline-Payload ist, als Verlauf ausgewertet (Abschnitt 7); andere lange Nachrichten werden **bestätigt und verworfen** (Logzeile mit dem Typ). Ohne `hist_alloc`-Hook (Host-Glue ohne Speicher, Simulator-Szenarien ohne H) gilt der alte Weg: bestätigen und verwerfen ohne X3DH; Zähler „too long“ in der RESULT-Zeile. Offline wartende Nachrichten (`offline`-Attribut) werden wie live entschlüsselt – die Antwort des Telefons auf unseren Text kommt genau so, beim nächsten Login.
 - **Speicher (A500):** im **Chip-RAM** (`io->alloc` = `AllocMem(MEMF_CHIP)`, Unity-Build mit `WA_PROBE_ALLOC`; ~410 KB frei nach dem Schirm): der 176-KiB-Nachrichtenpuffer, TLS-Klartext- und Inflate-Puffer (je 16 KiB), die Knoten-Arena (12 KB), der Staging-Puffer des Heartbeat-Polls (64 KB, bei Platzmangel 32/16/8 KB – `stage_cap`), der Sitzungsspeicher (4 Sitzungen, `SIG_STORE_MAX`, 15 KB) und sein Datensatzpuffer (15 KB) – zusammen bis 314 KB; dazu der Schirm (80 KiB) und die GUI-Arena (32 KiB, UI.md). Das **Fast-RAM** gehört Code, Stack und TheWire13; dessen TCP-Pool kostet 12 × `tcp_window`: mit 16 KiB blieben in Live-Versuch 5 nur 12 KB frei, mit 8 KiB ~115 KB (`NET_RXBUF`, `tools/run-fsuae-net.sh`). Die Empfangsrate begrenzt nicht das Fenster, sondern die TLS-Entschlüsselung des 68000 (≈ 3 KB/s, Versuch 5). Im ersten Live-Versuch war das Fast-RAM mit 1,6 KB Rest voll (Stack + Probe), siehe 6.
 - **Sitzungsspeicher:** nach jeder **strukturellen** Zustandsänderung – neue Sitzung, DH-Ratchet-Schritt, verbrauchter Einmal-Prekey, Zusammenführung, eigene Sendekette – sofort (`save_sessions`), nach einem bloß verbrauchten Message-Key nur vorgemerkt (`sessions_dirty`) und 5 s nach der letzten Aktivität, im Leerlauf bzw. vor dem Ende der Verbindung geschrieben (Versuch 14: 1,3 s je Nachricht auf dem A500 für das Schreiben nach jeder Nachricht; ein ungespeicherter Message-Key ist harmlos, der gespeicherte Zustand hängt dann ein paar Zähler zurück und die nächste Nachricht macht übersprungene Schlüssel daraus). Der Chiffretext wird nur noch bei fehlgeschlagener Entschlüsselung als Hex protokolliert (zwei Logzeilen ≈ 0,8 s). Der Aufrufer schreibt den Datensatz als `….tmp` und benennt um (Host `rename`, AmigaDOS `DeleteFile` + `Rename`); ein Absturz lässt nie einen halben Datensatz unter dem echten Namen. Ein ungültiger Datensatz beim Start bricht ab (löschen heißt: alle Sitzungen neu).
 
@@ -77,6 +77,8 @@ Zustand (1886 Byte): `valid` 1, `has_pending` 1, eigene Identität 32, fremde Id
 | Host (`tests/wa_probe.c`) | A500 (`bench/wa_probe_amiga.c`) | Inhalt |
 |---|---|---|
 | `build/tachyon.sessions` (`SESSIONS`) | `SYS:tachyon.sessions` (↔ `build/tachyon-a500.sessions`) | Sitzungsdatensatz (3.1) |
+| `build/tachyon.history` (`HISTORY`) | `SYS:tachyon.history` | Ergebnis des History-Bootstraps (7.4), Übergangslösung bis zum lokalen Speicher (STORE.md) |
+| – | `SYS:tachyon.chats`, `SYS:tachyon.msgs` | lokaler Speicher (STORE.md), Einbindung ins Glue offen |
 | `CHAT_TO`, `CHAT_DEVICE` (0), `CHAT_LID`, `CHAT_SEND` | `SYS:chat.txt`: Zeile 1 Nummer, Zeile 2 Text, Zeile 3 Sekunden online | Interim-Chat |
 | stdin, zeilenweise (`select`), `/quit` | CON:-Fenster (`WaitForChar` + `Read`), `/quit` | Eingabe während der Verbindung |
 
@@ -149,3 +151,114 @@ Stand damit: Senden vom A500 zum Telefon läuft stabil (Versuche 4 und 8, fünf 
 **Versuch 15 (2026-11-28, 15:4x, GUI-Session, Stand c07278b; Log `build/chat15.log`): Live-Empfang in 0,46 s.** Stapel leer (`<offline count=0>` 0,16 s nach `<active/>`), dann `<notification type=encrypt>` mit `count=0` (die Login-Abfrage hatte 6 gemeldet – der Server zählt offenbar anders; folgenlos): die zehn anstehenden Einmal-Prekeys bei 61,4 s als Leerlaufarbeit hochgeladen und angenommen, danach zehn neue in 41,9 s erzeugt (38 im Datensatz). **Zwei während der Online-Zeit auf dem Telefon getippte Nachrichten** kamen live an: `recv` → `TEXT` je **0,46 s** (Entschlüsseln 0,40 s), die Sitzungsdatei jeweils 5–7 s später im Leerlauf geschrieben (3f2802d bestätigt, vorher ≈ 4 s je Nachricht). Receipts 2, 23 Stanzas, 0 unentschlüsselbar, regulär beendet. Die Logzeilen der Oberfläche werden seit c07278b gepuffert (GUI-Session).
 
 Stand damit: **Text vom A500 zum Telefon und zurück, Ende zu Ende, auf dem emulierten A500, live in unter einer halben Sekunde je Nachricht** (Versuche 4, 8, 14 und 15). Offen: Gruppen (Sender Keys), Medien, Retry-Receipts, mehr als 4 Sitzungen, echte Hardware.
+
+## 7. Verlauf: der History-Bootstrap des Telefons (Stand 2026-11-28, offline)
+
+### 7.1 Was das Telefon schickt
+
+Nach dem Verknüpfen schickt das Telefon dem neuen Gerät als erste Nachrichten seinen Verlauf: `<message from=<LID des
+Telefons> type=text offline=1><enc v=2 type=pkmsg>…</enc></message>` mit **166 584 Byte** (Live-Versuch 1, Abschnitt 2.5
+„Lange Server-Nachrichten“). Innen eine `waE2E.Message` mit `protocolMessage(12){type(2) = 5 HISTORY_SYNC_NOTIFICATION,
+historySyncNotification(6){syncType(6), initialHistBootstrapInlinePayload(11)}}`: beim Typ INITIAL_BOOTSTRAP liegt der
+komprimierte Verlauf **inline** (zlib, RFC 1950), whatsmeow (`DownloadHistorySync`) gibt ihn direkt an `zlib.NewReader`;
+die anderen Typen (FULL, RECENT, PUSH_NAME, NON_BLOCKING_DATA, ON_DEMAND) kommen mit Medienschlüssel und URL zum
+Herunterladen – die behandeln wir nicht (bestätigt und verworfen, Logzeile). Nach der Auswertung schickt whatsmeow
+`<receipt id=… type=hist_sync to=<eigene Rufnummer>@s.whatsapp.net/>`; unbestätigt kommt die Nachricht bei jedem Login
+wieder (Versuch 7b). Entpackt ist der Bootstrap eine `waHistorySync.HistorySync`: `conversations(2)` mit je `ID(1)`,
+`messages(2)` (`HistorySyncMsg.message(1)` = `waWeb.WebMessageInfo`: `key(1){remoteJID(1), fromMe(2), ID(3)}`,
+`message(2)`, `messageTimestamp(3)`, `pushName(19)`, `messageStubType(24)`), `lastMsgTimestamp(5)`,
+`conversationTimestamp(12)`, `name(13)`, `archived(16)`, `displayName(38)`, `pnJID(39)`, `lidJID(42)`; `pushnames(7)`
+(`ID(1)`, `pushname(2)`); Feldnummern wörtlich aus whatsmeows Protos (`waE2E`, `waHistorySync`, `waWeb`, `waCommon`), in
+`proto/histsync.h` dokumentiert.
+
+### 7.2 Unser Weg (`tests/wa_probe_core.c`, `proto/signal.c`, `proto/inflate.c`, `proto/histsync.c`)
+
+1. **Erkennen:** `<enc>` länger als `SIG_BODY_MAX` + 160 → „groß“. Mit `hist_alloc`-Hook des Glues geht es weiter, sonst 2.5.
+2. **An Ort und Stelle entschlüsseln** (`sig_decrypt_inplace`): die Nachricht liegt Noise-entschlüsselt im 176-KiB-
+   Nachrichtenpuffer (Chip-RAM); kein zweiter Puffer. Reihenfolge wie beim kleinen Weg: pkmsg → X3DH als Responder
+   (≈ 70 s Rechnung), **HMAC-SHA256 über den ganzen Körper zuerst**, erst dann AES-256-CBC **in place** in 1-KiB-Stücken
+   (jedes mit `CRYPTO_YIELD`: Heartbeat, Pongs, Keepalive, GUI-Tick), PKCS#7-Prüfung, bei Fehler Klartext genullt;
+   der Sitzungszustand wird erst nach geprüfter MAC übernommen (Kopie wie bisher). Dann whatsmeows Padding (`wa_unpad`).
+3. **Finden:** `hs_find_payload` prüft den Protobuf-Rahmen (`protocolMessage.type == 5`, Inline-Payload vorhanden) ohne
+   Kopie; sonst Logzeile „big message of type …“ und Bestätigung wie bei 2.5.
+4. **Puffer** vom Glue (`hist_alloc`, nur für die Dauer): Inflate-Fenster 32 KiB + Parser 1,5 KB + Ergebnis 30,8 KB =
+   **65 094 Byte** (`MEMF_ANY`). Kein Speicher → Logzeile, Nachricht bestätigt und verworfen, kein Absturz.
+5. **Strom:** `wa_inflate_stream` (32-KiB-Fenster, Adler-32 geprüft) liefert den Klartext stückweise an `hs_sink` →
+   `hs_feed`, einen Push-Parser mit Ende-Offset je Verschachtelungsebene (8 Ebenen), der nie mehr als den aktuellen Satz
+   hält (der Bootstrap hat 555 KB roh, in einem Live-Fall 48 Chats mit 3 133 Nachrichten). Alle 2 048 Eingabebytes ruft
+   er `wa_inflate_yield` (Heartbeat + `on_progress`, GUI-Status „Verlauf NN %“ alle 5 %).
+6. **Ergebnis** (`hs_result`, 7.3) → `on_history` (Glue: Datei 7.4 und Chatliste) → `<receipt type=sender>` (wie jede
+   entschlüsselte Nachricht) und `<receipt type=hist_sync>`. Zähler in der RESULT-Zeile `HISTORY: …` des A500-Laufs.
+
+### 7.3 Was behalten wird (`proto/histsync.h`)
+
+Die **32 neuesten Chats** nach letzter Nachrichtenzeit (ein 33. verdrängt den ältesten behaltenen), je Chat **die 5 neuesten
+Texte** (`conversation(1)`, `extendedTextMessage(6).text(1)`, `deviceSentMessage(31).message(2)`; `fromMe`, Zeitstempel;
+Medien als Platzhalter „[Bild]“, „[Video]“, „[Sprachnachricht]“, „[Dokument]“, „[Sticker]“, „[Kontakt]“, „[Standort]“;
+Stubs, Reaktionen und Protokollnachrichten zählen nicht), Text auf 160 Byte UTF-8 an einer Codepunkt-Grenze gekürzt.
+Anzeigename: `name` > `displayName` > `pushname` des Absenders (nur für 1:1-Chats ohne Namen), sonst leer (GUI zeigt die
+Nummer). Eine Konversation unter LID mit `pnJID` wird unter der **Rufnummer** geführt (`jid`), die LID als `alt` – dieselbe
+Regel wie `chat_for` im Glue, damit Verlauf und Live-Chat zusammenfallen. Zähler: gesehene/verworfene/leere Konversationen,
+gesehene/behaltene Nachrichten, Pushnames. Speicher: Parser 1,5 KB, Ergebnis 30,9 KB.
+
+### 7.4 Datei `SYS:tachyon.history` (`proto/histfile.c`) – Übergangslösung
+
+Byte 0 Version (1), dann Sätze `u8 Typ, u16 Länge, Nutzlast`: Typ 1 Chat (`u32 letzte Zeit, u8 Flags: Bit 0 Gruppe, Bit 1
+archiviert, Bits 2–3 Namensquelle; u8 Länge + JID; u8 Länge + Alt-Adresse; u8 Länge + Name`; der n-te Chatsatz hat den Index
+n), Typ 2 Nachricht (`u16 Chatindex, u32 Zeit, u8 Flags: Bit 0 von mir, Bits 1–2 Art; u8 Länge + Text`). Unbekannte Typen
+werden übersprungen, ein abgeschnittener Schwanz beendet die Datei, keine Gesamtprüfsumme – damit später **angehängt**
+werden kann (eigene gesendete/empfangene Zeilen als Typ-2-Sätze, neue Chats als Typ-1-Sätze). Geschrieben als `.tmp`,
+`DeleteFile`, `Rename`; ≤ 31 297 Byte (`HF_ALL_MAX`), der Bootstrap-Vektor ergibt 16 382 Byte. Das Glue lädt sie beim Start
+nach den Sitzungs-Chats in die Chatliste (Nachrichten mit Status „gelesen“, ungelesen-Marken wieder gelöscht, der neueste
+Chat gewählt) und schreibt sie aus `on_history`. **Sie geht im lokalen Speicher auf** (STORE.md: `store_add(…,
+STORE_SRC_BOOTSTRAP, …)`), sobald das Glue den Store führt; bis dahin gilt dieses Format.
+
+### 7.5 Zeiten auf dem A500 (FS-UAE, 512 KiB Chip + 1 MiB Fast, `make run-histsync`, 2026-11-28)
+
+Vorlage: `tests/vectors/histsync_bootstrap.bin` – ein mit whatsmeows Protos deterministisch gebauter Bootstrap
+(`tools/signalvectors -mode hist`: 48 Konversationen, 3 133 Nachrichten, Gruppen, LID-Chats mit `pnJID`, Namen/Display-
+Namen/Pushnames, Platzhalter, Stubs, ein 40-KB-Text), **143 965 Byte gepackt, 555 171 Byte roh** – nah an den 166 KB live.
+
+| Phase | vor dem Tuning | nach 6457443 |
+|---|---|---|
+| inflate + Parser (eine Passage, 71 Yields) | 87,5 s | **58,5 s** (Parser 21,4 s, inflate 37,1 s) |
+| HMAC-SHA256 über 144 KB (MAC-Prüfung) | 15,2 s | – (unverändert) |
+| AES-256-CBC in place über 144 KB | 26,3 s | – |
+| Datei-Bild + Schreiben + Umbenennen (16 382 Byte) | 0,36 s | |
+| 32 Chats / 157 Texte in die Chatliste | 0,86 s | |
+| Vollbild mit dem neuesten Chat | 1,5 s | |
+| `SYS:tachyon.history` beim Start laden (Startpfad) | 1,0 s | |
+
+Live käme vor dem Ganzen das X3DH als Responder (≈ 70 s) und, bezogen auf 166 KB, etwa 67 s Entpacken/Parsen plus 48 s
+Entschlüsseln: rund **drei Minuten** 68000-Zeit für eine einmalige Nachricht, mit laufendem Heartbeat und GUI-Status; der
+Ziel­wert < 60 s gilt für den gemessenen 144-KB-Vektor und wird für 166 KB knapp verfehlt. Hebel: ein Assembler-Kern für
+inflate (Symbolschleife und Kopie; der C-Kern braucht 14 KB/s, Assembler-zlib auf 68000 schafft das Dreifache) und Chip-
+statt Fast-Zugriffe für die Eingabe. Puffer 65 KB; auf der 2-MiB-Maschine mit TheWire13 und dem 443-KB-Client bleiben laut
+Integrations-Session **≈ 30 KB Fast-RAM** frei – die Zuteilung schlägt dann fehl, die Nachricht wird bestätigt und
+verworfen (Logzeile). Ausweg, noch nicht gebaut: Fenster, Parser und Ergebnis **hinter dem entschlüsselten Klartext im
+176-KiB-Nachrichtenpuffer** unterbringen (144 KB Nachricht + 65 KB Puffer passen nicht ganz: 176 KiB; mit dem Ergebnis in
+der GUI-Arena oder einem kleineren Ergebnis für 16 Chats passt es).
+
+### 7.6 Tests
+
+`make signal-test` (110 Prüfungen; In-place-Pfad: kleiner Weg lehnt lange Körper ab, manipulierte MAC lässt den Puffer
+unberührt, Erfolg bitgleich zum Referenz-Klartext, Prekey 5 verbraucht, Wiederholung `OLD_COUNTER`), `make inflate-test`
+(558; Stromvariante gegen die flache, 1-MB-Strom mit 201 Yields, verweigernder Sink, gekürzt/verbogen, Bootstrap
+flach == gestreamt), `make histsync-test` (949; Bootstrap gegen die Vektordatei, Chunkgrößen 1 bis 1 MB identisch, handgebaute
+Fälle: Nachricht länger als das Fenster, unbekannte Felder, > 5 Nachrichten, Konversation ohne Namen, `hs_find_payload`,
+histfile-Rundreise mit angehängten Sätzen), `make pair-sim` **Szenario H** (534 zusammen): die 144-KB-pkmsg des Telefons
+als Offline-Nachricht durch den echten Core – X3DH als Responder, In-place-Entschlüsselung, Strom, Parser, 32 Chats,
+3 Allokationen/3 Freigaben, Fortschritt bis 100 %, Quittungen `sender` und `hist_sync` mit der richtigen ID.
+Offline auf dem A500: `make run-histsync` (7.5), `make run-store` (STORE.md 5).
+
+### 7.7 Offen
+
+- **Live noch nicht ausgelöst.** Der Bootstrap kommt nur einmal, direkt nach dem Verknüpfen. Zwei Wege: (a) erneut als
+  weiteres Gerät verknüpfen (Taktregel PROTOCOL.md 11: höchstens 3 Versuche je Sitzung, 5 Minuten Abstand, vorher
+  angekündigt, nach dem ersten Fehlschlag Schluss; WhatsApp erlaubt 4 verknüpfte Geräte – :7/:8/:9 plus das zweite Gerät des
+  Nutzers können die Grenze füllen, alte Geräte dann am Telefon entfernen; vorher `build/tachyon-a500.creds` und
+  `build/tachyon-a500.sessions` sichern, nie löschen); (b) später auf Abruf per `PeerDataOperationRequestMessage`
+  (HISTORY_SYNC_ON_DEMAND) mit Blob-Download – mehr Arbeit, nicht Teil dieses Schritts. Beides nur nach Freigabe des Nutzers.
+- Fast-RAM im Live-Build (7.5), Assembler-inflate, 166 statt 144 KB.
+- Andere `syncType`s (Download-Variante), Gruppen-Absender je Nachricht, Zeitzone.
+- `SYS:tachyon.history` → lokaler Speicher (STORE.md 4).
