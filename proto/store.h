@@ -112,7 +112,9 @@ int  store_dirty(const store *s);                                  /* something 
 int  store_wipe(store *s);
 int  store_chat_nameonly(const store *s, int c);                   /* 1: a wiped chat that only keeps its name (not for the list) */
 /* the tail messages of every chat, oldest first per chat, in chat index order; scratch holds the log's last bytes
- * (one read; 16-32 KB covers the recent ones), older references cost one read each. Call before adding messages. */
+ * (one read; 16-32 KB covers the recent ones), older references cost one read each. Call before adding messages.
+ * The callback RETURNS 1 TO CONTINUE and 0 to stop the load (the return value of store_load_tail then counts the
+ * messages delivered so far, this one included) - a glue that returns 0 by habit gets exactly one message. */
 typedef int (*store_msg_cb)(void *ctx, int chat, uint32_t ref, int from_me, uint32_t ts, int status, int source, int kind, const char *text, uint32_t len);
 int  store_load_tail(store *s, uint8_t *scratch, uint32_t scratch_len, store_msg_cb cb, void *ctx);
 const char *store_errstr(int e);

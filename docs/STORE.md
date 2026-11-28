@@ -71,7 +71,8 @@ Kein Chatschlüssel im Satz: der Zugang geht immer über den Chatsatz (Offset). 
 die letzten Bytes des Logs** in einen Puffer des Aufrufers (16–32 KB decken die jüngsten Nachrichten aller Chats ab) und
 liefert daraus jeden Fenstereintrag, dessen Satz vollständig im Puffer liegt; ältere Einträge kosten je **einen `read`**
 (höchstens 8 je Chat, ≤ 256 insgesamt). Reihenfolge: Chat für Chat, je Chat älteste zuerst – direkt für `gui_add_chat` /
-`gui_add_message`. Ein Satz ohne Magic oder mit unmöglicher Länge wird übersprungen und gezählt (`bad_refs`).
+`gui_add_message`. Der Callback (`store_msg_cb`) gibt **1 zurück, um weiterzuladen**; 0 bricht ab (Rückgabe von
+`store_load_tail` = bis dahin gelieferte Nachrichten). Ein Satz ohne Magic oder mit unmöglicher Länge wird übersprungen und gezählt (`bad_refs`).
 
 ## 3. Schreiben: gepuffert, im Leerlauf
 
@@ -109,7 +110,7 @@ den beiden Schritten hinterlässt höchstens Verweise hinter dem (leeren) Logend
 
 | Stelle im Glue | Aufruf |
 |---|---|
-| Start, nach `gui_init` und vor den Sitzungs-Chats | `store_open`, je Chat `gui_add_chat(store_chat_jid, name)`, `store_load_tail` → `gui_add_message(…, status)`; danach die ungelesenen Marken wieder löschen (`gui_select_chat` je Chat, der neueste Chat bleibt gewählt) und `store_chat_unread` aus der GUI übernehmen |
+| Start, nach `gui_init` und vor den Sitzungs-Chats | `store_open`, je Chat (ohne `store_chat_nameonly`) `gui_add_chat(store_chat_jid, name)`, `store_load_tail` → `gui_add_message(…, status)`; **der Callback gibt 1 zurück (weiter), 0 bricht das Laden ab** – Lauf 22 lud mit 0 nur eine Zeile; danach die ungelesenen Marken wieder löschen (`gui_select_chat` je Chat, der neueste Chat bleibt gewählt) und `store_chat_unread` aus der GUI übernehmen |
 | `chat_for(user, lid, pushname)` | `store_chat_get(user, lid, 0)`, bei Pushname `store_chat_name(…, STORE_NAME_PUSH)` |
 | `on_text` | `store_add(chat, 0, ts, STORE_ST_READ, STORE_SRC_LOCAL, STORE_KIND_TEXT, text, len, &ref)` |
 | `on_sent` / `on_ack` | `store_add(chat, 1, ts, STORE_ST_PENDING, …, &ref)` und die Referenz neben der GUI-ID in `remember_sent`; `on_ack` → `store_set_status(chat, ref, status)` |
