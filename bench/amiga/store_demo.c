@@ -116,7 +116,7 @@ int main(void)
     rc = scr_open(); step(rc == 0, "scr_open"); if (rc) goto end;
     rc = gui_init(arena, sizeof arena); step(rc == 0, "gui_init");
     gui_set_tz(3600); gui_set_time(BASE + 86400UL);
-    gui_set_connection(GUI_CONN_OFFLINE, "Store-Demo ohne Netz");
+    gui_set_connection(GUI_CONN_OFFLINE, "OFFLINE-DEMO Store: Testdaten, kein WhatsApp");
     gui_redraw_all();
 
     /* ---- start 1: nothing on disk ---- */
@@ -152,7 +152,7 @@ int main(void)
     step(rc == 12 && n == 40 && fed == 40 && S.seeks == 0 && gui_chat_count() == 12, "start 2: 12 chats and 40 messages loaded into the chat list, no seeks");
     timing("store_open + chats_to_gui + store_load_tail (3 io calls) + unread cleared", t0, t1);
     out("info: io calls "); out_dec(io_calls - calls0); out(", loaded "); out_dec(n); out(", seeks "); out_dec(S.seeks); out("\n");
-    gui_set_connection(GUI_CONN_OFFLINE, "Store geladen (Start 2)");
+    gui_set_connection(GUI_CONN_OFFLINE, "OFFLINE-DEMO Store: geladen (Start 2), kein WhatsApp");
     t0 = ticks_now(); gui_redraw_all(); t1 = ticks_now(); timing("full paint", t0, t1);
     /* one message, then the idle flush: the typical cost in the chat loop */
     c = store_chat_find(&S, "4917000123456", ""); if (c < 0) c = 0;
@@ -184,7 +184,7 @@ int main(void)
       out("info: tails "); out_dec(want); out(", loaded "); out_dec(n); out(", seeks "); out_dec(S.seeks); out(", bad "); out_dec(S.bad_refs); out(", io calls "); out_dec(io_calls - calls0); out("\n"); }
     step(S.chat[3].name_src == STORE_NAME_CONTACT, "start 3: address-book name persisted");
     timing("store_open + load (start 3)", t0, t1);
-    gui_set_connection(GUI_CONN_OFFLINE, "Store geladen (Start 3)");
+    gui_set_connection(GUI_CONN_OFFLINE, "OFFLINE-DEMO Store: geladen (Start 3), kein WhatsApp");
     gui_redraw_all();
     out("mem: chip "); out_dec(AvailMem(MEMF_CHIP)); out(" (-"); out_dec(chip0 - AvailMem(MEMF_CHIP)); out("), fast "); out_dec(AvailMem(MEMF_FAST)); out(" (-"); out_dec(fast0 - AvailMem(MEMF_FAST)); out(")\n");
     for (k = 0; k < 50; k++) { LONG key = scr_wait_key(5); if (gui_pump(key) == GUI_ACT_QUIT) break; gui_redraw_dirty(); }
