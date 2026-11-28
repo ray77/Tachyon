@@ -1113,9 +1113,34 @@ static uint32_t text_latin1(char *dst, uint32_t cap, const uint8_t *s, uint32_t 
     return o;
 }
 
-/* the text of a decrypted Message: conversation(1), extendedTextMessage(6).text(1), deviceSentMessage(31).message(2) (recursive);
- * protocolMessage(12) and senderKeyDistributionMessage(2) are named; 1 = text found */
+/* The text of a decrypted waE2E.Message (whatsmeow proto/waE2E/WAWebProtobufsE2E.proto): conversation(1),
+ * extendedTextMessage(6).text(1); wrappers deviceSentMessage(31).message(2), ephemeralMessage(40).message(1),
+ * viewOnceMessage(37)/viewOnceMessageV2(55)/viewOnceMessageV2Extension(59).message(1), documentWithCaptionMessage(53)
+ * .message(1), editedMessage(58).message(1) are followed (one level). Media are never downloaded; they become a
+ * placeholder that travels like text (on_text, store, GUI): imageMessage(3) "<BILD>", videoMessage(9) "<VIDEO>",
+ * audioMessage(8) "<SPRACHNACHRICHT>" if PTT(6) else "<AUDIO>", stickerMessage(26) "<STICKER>", documentMessage(7)
+ * "<DOKUMENT>", contactMessage(4) "<KONTAKT>", locationMessage(5) "<ORT>", reactionMessage(46) "<REAKTION>"; a caption
+ * (ImageMessage.caption(3), VideoMessage.caption(3), DocumentMessage.caption(20)), a contact's displayName(1), a
+ * location's name(3) or a reaction's text(2) follows after a blank. protocolMessage(12) and unknown fields keep the
+ * diagnostic line. 1 = text (or placeholder) found. */
 static const uint8_t *text_utf8; static uint32_t text_utf8_len;    /* the last text message_text found, as received (for on_text) */
+static uint8_t placeholder_utf8[320];
+static int media_placeholder(const char *tag, const uint8_t *d, uint32_t l, uint32_t text_field, char *out, uint32_t cap)
+{
+    const uint8_t *q = d, *qe = d + l, *d2, *cap_p = 0; uint32_t f2, w2, v2, l2, cap_l = 0, i, o = 0;
+    while (pb_next(&q, qe, &f2, &w2, &v2, &d2, &l2)) if (text_field && f2 == text_field && w2 == PB_BYTES && l2) { cap_p = d2; cap_l = l2; }
+    for (i = 0; tag[i] && o < sizeof placeholder_utf8; i++) placeholder_utf8[o++] = (uint8_t)tag[i];
+    if (cap_p) { placeholder_utf8[o++] = ' '; for (i = 0; i < cap_l && o < sizeof placeholder_utf8; i++) placeholder_utf8[o++] = cap_p[i]; }
+    text_utf8 = placeholder_utf8; text_utf8_len = o;
+    text_latin1(out, cap, placeholder_utf8, o);
+    return 1;
+}
+static int audio_is_ptt(const uint8_t *d, uint32_t l)
+{
+    const uint8_t *q = d, *qe = d + l, *d2; uint32_t f2, w2, v2, l2; int ptt = 0;
+    while (pb_next(&q, qe, &f2, &w2, &v2, &d2, &l2)) if (f2 == 6 && w2 == PB_VARINT) ptt = v2 != 0;       /* AudioMessage.PTT(6) */
+    return ptt;
+}
 static int message_text(const uint8_t *p, uint32_t len, char *out, uint32_t cap, int depth)
 {
     const uint8_t *end = p + len, *d; uint32_t f, wire, v, l; char fields[64]; uint32_t fo = 0; int proto_type = -1;
@@ -1125,9 +1150,19 @@ static int message_text(const uint8_t *p, uint32_t len, char *out, uint32_t cap,
             const uint8_t *q = d, *qe = d + l; uint32_t f2, w2, v2, l2; const uint8_t *d2;
             while (pb_next(&q, qe, &f2, &w2, &v2, &d2, &l2)) if (f2 == 1 && w2 == PB_BYTES) { text_latin1(out, cap, d2, l2); text_utf8 = d2; text_utf8_len = l2; return 1; }
         }
-        if (f == 31 && wire == PB_BYTES && depth < 2) {
-            const uint8_t *q = d, *qe = d + l; uint32_t f2, w2, v2, l2; const uint8_t *d2;
-            while (pb_next(&q, qe, &f2, &w2, &v2, &d2, &l2)) if (f2 == 2 && w2 == PB_BYTES && message_text(d2, l2, out, cap, depth + 1)) return 1;
+        if (wire == PB_BYTES && depth < 2 && (f == 31 || f == 40 || f == 37 || f == 55 || f == 59 || f == 53 || f == 58)) {
+            const uint8_t *q = d, *qe = d + l; uint32_t f2, w2, v2, l2, inner = f == 31 ? 2 : 1; const uint8_t *d2;
+            while (pb_next(&q, qe, &f2, &w2, &v2, &d2, &l2)) if (f2 == inner && w2 == PB_BYTES && message_text(d2, l2, out, cap, depth + 1)) return 1;
+        }
+        if (wire == PB_BYTES) {
+            if (f == 3)  return media_placeholder("<BILD>", d, l, 3, out, cap);
+            if (f == 9)  return media_placeholder("<VIDEO>", d, l, 3, out, cap);
+            if (f == 8)  return media_placeholder(audio_is_ptt(d, l) ? "<SPRACHNACHRICHT>" : "<AUDIO>", d, l, 0, out, cap);
+            if (f == 26) return media_placeholder("<STICKER>", d, l, 0, out, cap);
+            if (f == 7)  return media_placeholder("<DOKUMENT>", d, l, 20, out, cap);
+            if (f == 4)  return media_placeholder("<KONTAKT>", d, l, 1, out, cap);
+            if (f == 5)  return media_placeholder("<ORT>", d, l, 3, out, cap);
+            if (f == 46) return media_placeholder("<REAKTION>", d, l, 2, out, cap);
         }
         if (f == 12 && wire == PB_BYTES) {
             const uint8_t *q = d, *qe = d + l; uint32_t f2, w2, v2, l2; const uint8_t *d2; proto_type = 0;
@@ -1853,6 +1888,13 @@ int wa_probe_run(wa_probe_io *pio)
 }
 
 #ifdef WA_PROBE_SIM
+/* the text / placeholder of a decrypted Message, for the host test of message_text (tests/wa_pair_sim.c) */
+int wa_probe_sim_message_text(const uint8_t *p, uint32_t len, char *out, uint32_t cap, const uint8_t **utf8, uint32_t *utf8_len)
+{
+    int r = message_text(p, len, out, cap, 0);
+    *utf8 = r ? text_utf8 : 0; *utf8_len = r ? text_utf8_len : 0;
+    return r;
+}
 /* Offline simulation entry points (tests/wa_pair_sim.c, make pair-sim): the transport is the caller's fake WebSocket
  * server, noise_transport_encrypt/decrypt are replaced by pass-through stubs at compile time, the TLS layer is skipped
  * (tunnel mode) and the Noise handshake is not run - everything from the first decrypted frame on is the real code. */

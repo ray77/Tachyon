@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "pb.h"
 #include <time.h>
 #include <unistd.h>
 #include "wa_probe_core.h"
@@ -36,6 +37,63 @@ int  sim_decrypt(noise_transport *t, const uint8_t *ct, uint32_t len, uint8_t *p
 
 static int fails, checks;
 #define CHECK(c) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+int wa_probe_sim_message_text(const uint8_t *p, uint32_t len, char *out, uint32_t cap, const uint8_t **utf8, uint32_t *utf8_len);
+
+/* ---- message_text: texts, wrappers and media placeholders of a waE2E.Message (field numbers: WAWebProtobufsE2E.proto) ---- */
+static void mt_check2(const uint8_t *msg, uint32_t len, int want_r, const char *want, const char *want_utf8, const char *what)
+{
+    char out[200]; const uint8_t *u; uint32_t ul; int r = wa_probe_sim_message_text(msg, len, out, sizeof out, &u, &ul);
+    CHECK(r == want_r && strcmp(out, want) == 0 && (!r || (ul == strlen(want_utf8) && memcmp(u, want_utf8, ul) == 0)));   /* out: Latin-1 for the console; u: UTF-8 for on_text */
+    if (r != want_r || strcmp(out, want) != 0) printf("           message_text(%s): r=%d \"%s\" (want \"%s\")\n", what, r, out, want);
+}
+static void mt_check(const uint8_t *msg, uint32_t len, int want_r, const char *want, const char *what) { mt_check2(msg, len, want_r, want, want, what); }
+static void message_text_tests(void)
+{
+    static uint8_t inner[256], msg[300], wrap[320]; pb_writer w, m, o;
+    /* imageMessage(3) with caption(3) */
+    pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 1, (const uint8_t *)"https://mmg.whatsapp.net/x", 26); pb_w_bytes(&w, 3, (const uint8_t *)"Blick vom Balkon", 16);
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 3, inner, w.len); mt_check(msg, m.len, 1, "<BILD> Blick vom Balkon", "image+caption");
+    /* imageMessage(3) without caption */
+    pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 2, (const uint8_t *)"image/jpeg", 10);
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 3, inner, w.len); mt_check(msg, m.len, 1, "<BILD>", "image");
+    /* videoMessage(9) with caption(3) */
+    pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 3, (const uint8_t *)"Clip", 4);
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 9, inner, w.len); mt_check(msg, m.len, 1, "<VIDEO> Clip", "video+caption");
+    /* audioMessage(8): PTT(6) = 1 -> voice note, else audio */
+    pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 2, (const uint8_t *)"audio/ogg; codecs=opus", 22); pb_w_uint(&w, 6, 1);
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 8, inner, w.len); mt_check(msg, m.len, 1, "<SPRACHNACHRICHT>", "ptt");
+    pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 2, (const uint8_t *)"audio/mp4", 9);
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 8, inner, w.len); mt_check(msg, m.len, 1, "<AUDIO>", "audio");
+    /* stickerMessage(26), documentMessage(7) with caption(20) and fileName(8), contactMessage(4) displayName(1), locationMessage(5) name(3), reactionMessage(46) text(2) */
+    pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 2, (const uint8_t *)"image/webp", 10);
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 26, inner, w.len); mt_check(msg, m.len, 1, "<STICKER>", "sticker");
+    pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 8, (const uint8_t *)"rechnung.pdf", 12); pb_w_bytes(&w, 20, (const uint8_t *)"Rechnung November", 17);
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 7, inner, w.len); mt_check(msg, m.len, 1, "<DOKUMENT> Rechnung November", "document+caption");
+    pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 1, (const uint8_t *)"Betty", 5); pb_w_bytes(&w, 16, (const uint8_t *)"BEGIN:VCARD", 11);
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 4, inner, w.len); mt_check(msg, m.len, 1, "<KONTAKT> Betty", "contact");
+    pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 3, (const uint8_t *)"Hauptbahnhof", 12);
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 5, inner, w.len); mt_check(msg, m.len, 1, "<ORT> Hauptbahnhof", "location");
+    pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 2, (const uint8_t *)"\xf0\x9f\x91\x8d", 4);
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 46, inner, w.len); mt_check2(msg, m.len, 1, "<REAKTION> ?", "<REAKTION> \xf0\x9f\x91\x8d", "reaction (emoji -> ? in Latin-1, UTF-8 kept for on_text)");
+    /* wrappers: ephemeralMessage(40).message(1) around an image, deviceSentMessage(31).message(2) around a viewOnceMessageV2(55).message(1) around a video */
+    pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 3, (const uint8_t *)"vergeht", 7);
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 3, inner, w.len);
+    pb_w_init(&o, wrap, sizeof wrap); pb_w_bytes(&o, 1, msg, m.len);
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 40, wrap, o.len); mt_check(msg, m.len, 1, "<BILD> vergeht", "ephemeral(image)");
+    pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 2, (const uint8_t *)"video/mp4", 9);
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 9, inner, w.len);                       /* Message{videoMessage} */
+    pb_w_init(&o, wrap, sizeof wrap); pb_w_bytes(&o, 1, msg, m.len);                       /* ViewOnceMessageV2{message} */
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 55, wrap, o.len);                       /* Message{viewOnceMessageV2} */
+    pb_w_init(&o, wrap, sizeof wrap); pb_w_bytes(&o, 1, (const uint8_t *)"4917612345678@s.whatsapp.net", 28); pb_w_bytes(&o, 2, msg, m.len);   /* DeviceSentMessage */
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 31, wrap, o.len); mt_check(msg, m.len, 1, "<VIDEO>", "deviceSent(viewOnceV2(video))");
+    /* plain text still wins, unknown fields keep the diagnostic line, a protocol message its type */
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 1, (const uint8_t *)"Hallo", 5); mt_check(msg, m.len, 1, "Hallo", "conversation");
+    pb_w_init(&w, inner, sizeof inner); pb_w_uint(&w, 1, 7);
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 99, inner, w.len); pb_w_bytes(&m, 35, inner, w.len); mt_check(msg, m.len, 0, "[no text; message fields 99,35]", "unknown");
+    pb_w_init(&w, inner, sizeof inner); pb_w_uint(&w, 2, 5);
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 12, inner, w.len); mt_check(msg, m.len, 0, "[protocol message, type 5]", "protocol");
+}
 
 static struct timespec t0;
 static uint32_t now_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (uint32_t)((ts.tv_sec - t0.tv_sec) * 1000 + (ts.tv_nsec - t0.tv_nsec) / 1000000); }
@@ -471,6 +529,7 @@ static void reset(wa_probe_io *io, wa_creds *creds)
 
 int main(int argc, char **argv)
 {
+    message_text_tests();
     static wa_probe_io io; static wa_creds creds; static uint8_t seed[64]; FILE *f; int r;
     if (argc < 3 || argc > 5) { printf("usage: wa_pair_sim <pair_device_iq.bin> <pair_success_iq.bin> [signal_vectors.txt [histsync_vectors.txt]]\n"); return 2; }
     if (argc >= 4) {   /* both vector files into one text */
