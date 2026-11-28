@@ -90,9 +90,14 @@ static void progress(void *ctx, uint32_t done, uint32_t total)
 static ULONG crypto_ticks;
 static void crypto_tick(void *ctx) { (void)ctx; crypto_ticks++; }
 
-/* sink that only counts: inflate alone, for the split of the combined time */
-static ULONG sink_bytes;
-static int count_sink(void *ctx, const uint8_t *p, uint32_t n) { (void)ctx; (void)p; sink_bytes += n; return 1; }
+/* the parser behind a stopwatch: its share of the combined pass (17 calls of 32 KiB, 20 ms ticks) */
+static ULONG parse_ticks, sink_calls;
+static int timed_sink(void *ctx, const uint8_t *p, uint32_t n)
+{
+    ULONG t0 = ticks_now(); int r = hs_sink(ctx, p, n);
+    parse_ticks += ticks_now() - t0; sink_calls++;
+    return r;
+}
 
 /* the GUI feed, as bench/wa_probe_amiga.c does it */
 static int chat_idx[HS_MAX_CHATS + 32];
@@ -207,7 +212,7 @@ int main(void)
     hs_init(parser, result);
     wa_inflate_yield = progress; yields = 0; last_pct = 0;
     t0 = ticks_now();
-    rc = wa_inflate_stream(packed, n, window, hs_sink, parser, &raw);
+    rc = wa_inflate_stream(packed, n, window, timed_sink, parser, &raw);
     if (rc == 0) rc = hs_finish(parser) ? 0 : parser->error;         /* hs_finish: 1 ok, 0 with the error in the parser */
     t1 = ticks_now();
     wa_inflate_yield = 0;
@@ -220,18 +225,12 @@ int main(void)
     out(", chats kept "); out_dec(result->n_chats); out(" with "); out_dec(kept); out(" messages, pushnames "); out_dec(result->pushnames_seen);
     out(" ("); out_dec(result->pushnames_used); out(" used), yields "); out_dec(yields); out("\n");
     timing("inflate + parse (144 KB packed -> 555 KB raw -> 32 chats)", t0, t1, raw);
+    timing("  of which the parser (hs_feed, 17 x 32 KiB)", 0, parse_ticks, raw);
+    timing("  of which inflate (the rest)", parse_ticks, t1 - t0, raw);
     out("info: newest chat: "); out(result->chat[result->n_chats ? result->n_chats - 1 : 0].name); out(" / ");
     out(result->chat[result->n_chats ? result->n_chats - 1 : 0].jid[0] == '1' ? "group or number" : "number"); out("\n");
 
-    /* 5. inflate alone (counting sink) for the split */
-    wa_inflate_yield = 0; sink_bytes = 0;
-    t0 = ticks_now();
-    rc = wa_inflate_stream(packed, n, window, count_sink, 0, &raw);
-    t1 = ticks_now();
-    step(rc == 0 && sink_bytes == raw_expected, "inflate alone reproduces the raw length");
-    timing("inflate alone (counting sink)", t0, t1, raw);
-
-    /* 6. the file: image, .tmp, delete, rename */
+    /* 5. the file: image, .tmp, delete, rename */
     img = (uint8_t *)AllocMem(HF_ALL_MAX, MEMF_ANY);
     step(img != 0, "file image buffer (HF_ALL_MAX)");
     if (!img) goto end;
@@ -246,7 +245,7 @@ int main(void)
     out("info: history file "); out_dec(hf_len); out(" bytes\n");
     timing("file image + write + rename", t0, t1, hf_len);
 
-    /* 7. the result into the chat list (what on_history does), then the paint */
+    /* 6. the result into the chat list (what on_history does), then the paint */
     t0 = ticks_now();
     feed_result(result);
     settle(result->n_chats);
@@ -261,7 +260,7 @@ int main(void)
     timing("full paint with the newest chat open", t0, t1, 0);
     mem_line("after the feed", chip0, fast0);
 
-    /* 8. the way the probe starts: read the file back into a fresh chat list */
+    /* 7. the way the probe starts: read the file back into a fresh chat list */
     FreeMem(window, WA_INFLATE_WINDOW); window = 0; FreeMem(parser, sizeof *parser); parser = 0;
     rc = gui_init(arena, sizeof arena);                              /* a fresh chat list */
     step(rc == 0, "gui_init again (fresh chat list for the reload)");
@@ -281,7 +280,7 @@ int main(void)
     gui_set_connection(GUI_CONN_ONLINE, "Verlauf geladen (aus SYS:tachyon.history)");
     gui_redraw_all();
 
-    /* 9. the decryption the live path runs first, on the same buffer with a dummy key: HMAC over the whole body, CBC in place */
+    /* 8. the decryption the live path runs first, on the same buffer with a dummy key: HMAC over the whole body, CBC in place */
     for (i = 0; i < 32; i++) dummy[i] = (uint8_t)(i * 7 + 1);
     for (i = 0; i < 16; i++) iv[i] = (uint8_t)(i * 13 + 5);
     dec_bytes = n & ~15UL;
@@ -306,7 +305,7 @@ int main(void)
     crypto_yield_hook = 0;
     out("info: mac[0..3] "); out_dec(mac[0]); out(" "); out_dec(mac[1]); out(" "); out_dec(mac[2]); out(" "); out_dec(mac[3]); out(" (dummy key, keeps the work honest)\n");
 
-    /* 10. show the screen for 5 s, keys pumped (Esc Esc quits earlier) */
+    /* 9. show the screen for 5 s, keys pumped (Esc Esc quits earlier) */
     for (k = 0; k < 50; k++) { key = scr_wait_key(5); if (gui_pump(key) == GUI_ACT_QUIT) break; gui_redraw_dirty(); }
 
     mem_line("at the end, before freeing", chip0, fast0);

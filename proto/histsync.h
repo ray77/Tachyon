@@ -66,6 +66,7 @@ typedef struct hs_parser {
     /* the message being read */
     struct { uint32_t ts; uint8_t from_me, has_text, kind, stub, skip; char text[HS_TEXT_MAX + 1]; uint8_t len; } msg;
     uint32_t msg_depth;
+    uint32_t seq[HS_MSGS_PER_CHAT], nseq;   /* stream order of the current conversation's kept messages (ties in ts) */
     /* the pushname entry being read */
     char pn_id[HS_JID_MAX], pn_name[HS_NAME_MAX + 1];
 } hs_parser;

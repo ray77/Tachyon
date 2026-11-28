@@ -41,14 +41,19 @@ static uint32_t inf_bits(inf_state *s, uint32_t need)
 /* canonical decoding: walk the code lengths, counting how many codes are shorter (puff.c inf_decode()) */
 static int32_t inf_decode_slow(inf_state *s, const huffman *h)
 {
-    int32_t code = 0, first = 0, index = 0, count; uint32_t len;
+    int32_t code = 0, first = 0, index = 0, count; uint32_t len, bitbuf, bitcnt;
+    while (s->bitcnt <= 24 && s->in_pos < s->in_len) {                  /* refill once; the walk below takes at most MAXBITS */
+        s->bitbuf |= (uint32_t)s->in[s->in_pos++] << s->bitcnt; s->bitcnt += 8;
+    }
+    bitbuf = s->bitbuf; bitcnt = s->bitcnt;
     for (len = 1; len <= MAXBITS; len++) {
-        code |= (int32_t)inf_bits(s, 1);
-        if (s->err) return -1;
+        if (!bitcnt) { s->err = WA_INFLATE_ERR_TRUNCATED; return -1; }
+        code |= (int32_t)(bitbuf & 1); bitbuf >>= 1; bitcnt--;
         count = h->count[len];
-        if (code - count < first) return h->symbol[index + (code - first)];
+        if (code - count < first) { s->bitbuf = bitbuf; s->bitcnt = bitcnt; return h->symbol[index + (code - first)]; }
         index += count; first += count; first <<= 1; code <<= 1;
     }
+    s->bitbuf = bitbuf; s->bitcnt = bitcnt;
     return -1;                                  /* ran out of codes */
 }
 
@@ -108,6 +113,7 @@ uint32_t wa_adler32_update(uint32_t adler, const uint8_t *p, uint32_t n)
     while (n) {
         uint32_t k = n < 5552 ? n : 5552;                               /* NMAX: b stays below 2^32 */
         n -= k;
+        while (k >= 4) { a += p[0]; b += a; a += p[1]; b += a; a += p[2]; b += a; a += p[3]; b += a; p += 4; k -= 4; }
         while (k--) { a += *p++; b += a; }
         a %= 65521u; b %= 65521u;
     }
@@ -133,68 +139,90 @@ static int inf_yield(inf_state *s)
     if (wa_inflate_yield && s->in_pos >= s->next_yield) { s->next_yield = s->in_pos + 2048; wa_inflate_yield(s->ctx, s->in_pos, s->in_len); }
     return 0;
 }
-static int inf_put(inf_state *s, uint32_t byte)
-{
-    if (s->win) {
-        s->win[s->wpos++] = (uint8_t)byte; s->total++;
-        if (s->wpos == WA_INFLATE_WINDOW) return inf_flush(s);
-        return WA_INFLATE_OK;
-    }
-    if (s->len == s->cap) return WA_INFLATE_ERR_OUTPUT;
-    s->out[s->len++] = (uint8_t)byte;
-    return WA_INFLATE_OK;
-}
-/* a back reference: `len` bytes from `dist` back (deflate: dist <= 32768, so always inside the window) */
-static int inf_copy(inf_state *s, uint32_t len, uint32_t dist)
-{
-    if (s->win) {
-        uint32_t src;
-        if (dist > s->total) return WA_INFLATE_ERR_DATA;                /* too far back */
-        src = (s->wpos - dist) & (WA_INFLATE_WINDOW - 1);
-        while (len--) {
-            s->win[s->wpos++] = s->win[src++]; s->total++;
-            src &= WA_INFLATE_WINDOW - 1;
-            if (s->wpos == WA_INFLATE_WINDOW) { int e = inf_flush(s); if (e) return e; }
-        }
-        return WA_INFLATE_OK;
-    }
-    if (dist > s->len) return WA_INFLATE_ERR_DATA;
-    if (len > s->cap - s->len) return WA_INFLATE_ERR_OUTPUT;
-    while (len--) { s->out[s->len] = s->out[s->len - dist]; s->len++; }
-    return WA_INFLATE_OK;
-}
-
-/* literal/length and distance codes of one block until end-of-block */
+/* the symbol loop: the whole state in locals (input pointer, bit buffer, output pointer) - the 68000 keeps them in
+ * registers, where the struct-field version spent most of its time; the struct is written back before anything that
+ * reads it (the slow decoder, a flush, the yield hook, the return). Window mode: o runs through win and wraps with a
+ * flush; flat mode: o runs through out and stops at cap. */
+#define IN_SYNC()  (s->in_pos = (uint32_t)(in - s->in), s->bitbuf = bitbuf, s->bitcnt = bitcnt)
+#define IN_LOAD()  (in = s->in + s->in_pos, bitbuf = s->bitbuf, bitcnt = s->bitcnt)
+#define OUT_SYNC() do { if (s->win) { s->wpos = (uint32_t)(o - base); s->total = total; } else s->len = (uint32_t)(o - base); } while (0)
+#define FAST_SYM(h) do { \
+        while (bitcnt < FASTBITS && in < in_end) { bitbuf |= (uint32_t)*in++ << bitcnt; bitcnt += 8; } \
+        e = (h)->fast[bitbuf & ((1u << FASTBITS) - 1)]; \
+        if (e && bitcnt >= FASTBITS) { bitbuf >>= e >> FASTBITS; bitcnt -= e >> FASTBITS; sym = (int32_t)(e & ((1u << FASTBITS) - 1)); } \
+        else { IN_SYNC(); sym = inf_decode_slow(s, h); IN_LOAD(); if (sym < 0) { OUT_SYNC(); return s->err ? s->err : WA_INFLATE_ERR_DATA; } } \
+    } while (0)
+#define NEED_BITS(nb, v) do { \
+        while (bitcnt < (nb)) { if (in == in_end) { IN_SYNC(); OUT_SYNC(); return WA_INFLATE_ERR_TRUNCATED; } bitbuf |= (uint32_t)*in++ << bitcnt; bitcnt += 8; } \
+        (v) = bitbuf & ((1u << (nb)) - 1); bitbuf >>= (nb); bitcnt -= (nb); \
+    } while (0)
 static int inf_codes(inf_state *s, const huffman *lc, const huffman *dc)
 {
+    const uint8_t *in = s->in + s->in_pos, *in_end = s->in + s->in_len, *q;
+    uint32_t bitbuf = s->bitbuf, bitcnt = s->bitcnt, e, total = s->total, next_yield = s->next_yield;
+    uint8_t *base, *o, *o_end; int32_t sym; int r;
+    if (s->win) { base = s->win; o = base + s->wpos; o_end = base + WA_INFLATE_WINDOW; }
+    else { base = s->out; o = base + s->len; o_end = base + s->cap; }
     for (;;) {
-        int32_t sym = inf_decode(s, lc); int e;
-        if (sym < 0) return s->err ? s->err : WA_INFLATE_ERR_DATA;
+        FAST_SYM(lc);
         if (sym < 256) {
-            if ((e = inf_put(s, (uint32_t)sym)) != 0) return e;
+            if (o == o_end) {                                           /* flat output full (the window never gets here full) */
+                IN_SYNC(); OUT_SYNC(); return WA_INFLATE_ERR_OUTPUT;
+            }
+            *o++ = (uint8_t)sym; total++;
+            if (o == o_end && s->win) { IN_SYNC(); OUT_SYNC(); if ((r = inf_flush(s)) != 0) return r; o = base; }
         } else if (sym == 256) {
+            IN_SYNC(); OUT_SYNC(); s->next_yield = next_yield;
             return WA_INFLATE_OK;
         } else {
-            uint32_t len, dist;
+            uint32_t len, dist, v, n;
             sym -= 257;
-            if (sym >= 29) return WA_INFLATE_ERR_DATA;
-            len = lbase[sym] + inf_bits(s, lext[sym]);
-            if (s->err) return s->err;
-            sym = inf_decode(s, dc);
-            if (sym < 0) return s->err ? s->err : WA_INFLATE_ERR_DATA;
-            if (sym >= 30) return WA_INFLATE_ERR_DATA;
-            dist = dbase[sym] + inf_bits(s, dext[sym]);
-            if (s->err) return s->err;
-            if ((e = inf_copy(s, len, dist)) != 0) return e;
+            if (sym >= 29) { IN_SYNC(); OUT_SYNC(); return WA_INFLATE_ERR_DATA; }
+            NEED_BITS(lext[sym], v); len = lbase[sym] + v;
+            FAST_SYM(dc);
+            if (sym >= 30) { IN_SYNC(); OUT_SYNC(); return WA_INFLATE_ERR_DATA; }
+            NEED_BITS(dext[sym], v); dist = dbase[sym] + v;
+            if (s->win) {
+                uint32_t src;
+                if (dist > total) { IN_SYNC(); OUT_SYNC(); return WA_INFLATE_ERR_DATA; }      /* too far back */
+                src = ((uint32_t)(o - base) - dist) & (WA_INFLATE_WINDOW - 1);
+                total += len;
+                /* in runs up to the end of the window for destination and source; a forward byte copy repeats the
+                 * pattern when the source overlaps the destination (dist < len), as deflate means it */
+                while (len) {
+                    n = len;
+                    if (n > (uint32_t)(o_end - o)) n = (uint32_t)(o_end - o);
+                    if (n > WA_INFLATE_WINDOW - src) n = WA_INFLATE_WINDOW - src;
+                    q = base + src; len -= n; src += n;
+                    if (src == WA_INFLATE_WINDOW) src = 0;
+                    while (n--) *o++ = *q++;
+                    if (o == o_end) { IN_SYNC(); OUT_SYNC(); if ((r = inf_flush(s)) != 0) return r; o = base; }
+                }
+            } else {
+                if (dist > (uint32_t)(o - base)) { IN_SYNC(); OUT_SYNC(); return WA_INFLATE_ERR_DATA; }
+                if (len > (uint32_t)(o_end - o)) { IN_SYNC(); OUT_SYNC(); return WA_INFLATE_ERR_OUTPUT; }
+                q = o - dist; total += len;
+                while (len--) *o++ = *q++;
+            }
         }
-        inf_yield(s);
+        if (wa_inflate_yield && (uint32_t)(in - s->in) >= next_yield) {
+            next_yield = (uint32_t)(in - s->in) + 2048;
+            IN_SYNC(); OUT_SYNC(); s->next_yield = next_yield;
+            wa_inflate_yield(s->ctx, s->in_pos, s->in_len);
+        }
     }
 }
+#undef IN_SYNC
+#undef IN_LOAD
+#undef OUT_SYNC
+#undef FAST_SYM
+#undef NEED_BITS
 
 static int inf_stored(inf_state *s)
 {
     uint32_t len, nlen; int e;
-    s->bitbuf = 0; s->bitcnt = 0;                                       /* to the byte boundary */
+    s->in_pos -= s->bitcnt >> 3;                                        /* whole bytes the decoders buffered ahead go back */
+    s->bitbuf = 0; s->bitcnt = 0;                                       /* the rest of the current byte is dropped: byte boundary */
     if (s->in_len - s->in_pos < 4) return WA_INFLATE_ERR_TRUNCATED;
     len  = s->in[s->in_pos] | ((uint32_t)s->in[s->in_pos + 1] << 8);
     nlen = s->in[s->in_pos + 2] | ((uint32_t)s->in[s->in_pos + 3] << 8);
@@ -202,7 +230,14 @@ static int inf_stored(inf_state *s)
     if ((len ^ 0xffffu) != nlen) return WA_INFLATE_ERR_DATA;
     if (s->in_len - s->in_pos < len) return WA_INFLATE_ERR_TRUNCATED;
     if (!s->win && len > s->cap - s->len) return WA_INFLATE_ERR_OUTPUT;
-    while (len--) { if ((e = inf_put(s, s->in[s->in_pos++])) != 0) return e; }
+    while (len) {                                                       /* in runs: to the end of the window, then a flush */
+        uint32_t n = len, i; uint8_t *d;
+        if (s->win) { if (n > WA_INFLATE_WINDOW - s->wpos) n = WA_INFLATE_WINDOW - s->wpos; d = s->win + s->wpos; s->wpos += n; s->total += n; }
+        else { d = s->out + s->len; s->len += n; }
+        for (i = 0; i < n; i++) d[i] = s->in[s->in_pos + i];
+        s->in_pos += n; len -= n;
+        if (s->win && s->wpos == WA_INFLATE_WINDOW && (e = inf_flush(s)) != 0) return e;
+    }
     inf_yield(s);
     return WA_INFLATE_OK;
 }
