@@ -349,8 +349,9 @@ static void seed_chats(void)
 }
 static int gui_conn_now;                                                  /* the last state given to gui_set_connection */
 static void gui_conn_set(int state, const char *detail) { gui_conn_now = state; gui_set_connection(state, detail); }
-/* GUI_ACT_WIPE_HISTORY ("Historie l\xF6schen", J): both store files emptied, the GUI forgets every chat and message, the
- * chats are seeded again; sessions, creds, prekeys and caches stay. Queued/sending lines lose their bubble and store refs. */
+/* GUI_ACT_WIPE_HISTORY ("Alle Chats l\xF6schen", J): the message log is emptied, the GUI forgets every chat and message and
+ * shows only "Du" again (the user's rule: like a first start, the store keeps the number/LID -> name mapping so a contact
+ * reappears with its name); sessions, creds, prekeys and caches stay. Queued/sending lines lose their bubble and store refs. */
 static void wipe_history(void)
 {
     int i, r = 0; char l[64];
@@ -360,10 +361,10 @@ static void wipe_history(void)
     for (i = 0; i < 8; i++) sent[i].msg_id[0] = 0;
     for (i = 0; i < 4; i++) { outq[i].gui_id = 0; outq[i].st_chat = -1; }
     sending_gui_id = 0; sending_st_chat = -1;
-    seed_chats();
+    if (creds.jid_user[0]) { int g = gui_add_chat(self_jid, "Du"); store_bind(g, creds.jid_user, creds.lid_user, 0); }   /* the list starts empty but for "Du" */
     if (r < 0) wa_fmt(l, sizeof l, "Historie: Dateien nicht gel\xC3\xB6scht (%s)", store_errstr(r), 0);
     gui_conn_set(gui_conn_now, r < 0 ? l : "Historie gel\xC3\xB6scht");
-    wa_fmt(l, sizeof l, "store: history wiped by the user (store_wipe: %s), %u chats seeded again", store_errstr(r), (uint32_t)gui_chat_count());
+    wa_fmt(l, sizeof l, "store: chats wiped by the user (store_wipe: %s), %u chats left", store_errstr(r), (uint32_t)gui_chat_count());
     log_line(0, l);
     gui_redraw_all();
 }
@@ -637,7 +638,7 @@ static void on_ack(void *ctx, const char *msg_id, int status)
  * become 6.6 KB at 11025 Hz), then audio.device plays it on each incoming text (on_text). Nothing fatal: no file,
  * no channel or no Chip just means silence, with one log line. */
 #define NOTIFY_MAX 8192UL
-static int notify_ready, notify_plays; static ULONG notify_gain, notify_peak;
+static int notify_ready, notify_plays, notify_inflight; static ULONG notify_gain, notify_peak, notify_t0;
 static void notify_load(void)
 {
     BPTR f; UBYTE hdr[12], ch[8], vhdr[20]; ULONG rate = 0, body = 0, n, want; int shift = 0; UBYTE *dst; char l[120]; LONG r;
@@ -696,7 +697,16 @@ static void notify_play(void)
     if (snd_busy()) { log_line(0, "sound: still playing, this text makes no new sound"); return; }
     err = snd_last_error();
     if (notify_plays && err) { wa_fmt(l, sizeof l, "sound: the previous write ended with io_Error %u", (uint32_t)err, 0); log_line(0, l); }
-    if (snd_play()) { notify_plays++; if (notify_plays == 1) log_line(0, "sound: first notification sent to audio.device"); }
+    if (snd_play()) { notify_plays++; notify_inflight = 1; notify_t0 = now_ms(); if (notify_plays == 1) log_line(0, "sound: first notification sent to audio.device"); }
+}
+/* idle: the end of a write, once (live run 19 logged only the start; the parent session asked for the reply's time and io_Error) */
+static void notify_idle(void)
+{
+    char l[96];
+    if (!notify_inflight || snd_busy()) return;
+    notify_inflight = 0;
+    wa_fmt(l, sizeof l, "sound: write %u done after %u ms", (uint32_t)notify_plays, now_ms() - notify_t0); log_line(0, l);
+    if (snd_last_error()) { wa_fmt(l, sizeof l, "sound: io_Error %u", (uint32_t)snd_last_error(), 0); log_line(0, l); }
 }
 
 static int gui_start(void)
@@ -843,6 +853,7 @@ static int32_t io_recv(void *ctx, uint8_t *p, uint32_t cap, uint32_t timeout_ms)
         gui_tick();                                              /* a key (woken) or the slice's end */
         log_flush();                                             /* the line is idle: write the collected log lines */
         store_idle();                                            /* and the store's pending appends / chat records */
+        notify_idle();
         if (outq_pushed != outq_woken) { outq_woken = outq_pushed; return 0; }   /* a line was typed: back to the core once, so the chat loop sends it
                                                                                   * before its next wait (outside the chat loop the core just waits again) */
         used = now_ms() - t0;
@@ -856,6 +867,8 @@ static void finish(void)
 {
     BPTR done;
     store_idle();
+    if (notify_inflight) { char l[64]; wa_fmt(l, sizeof l, "sound: a write is still in flight at exit (%u ms)", now_ms() - notify_t0, 0); log_line(0, l); }
+    else if (notify_plays) { char l[64]; wa_fmt(l, sizeof l, "sound: %u notifications played, last io_Error %u", (uint32_t)notify_plays, (uint32_t)snd_last_error()); log_line(0, l); }
     snd_close();
     if (screen_open) { scr_close(); screen_open = 0; }
     if (gui_arena) { FreeMem(gui_arena, GUI_ARENA_SIZE); gui_arena = 0; }
