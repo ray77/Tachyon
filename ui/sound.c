@@ -1,0 +1,100 @@
+/* ui/sound.c - see sound.h. audio.device as of Kickstart 1.3: OpenDevice performs the channel allocation
+ * (ioa_Data = allocation map, ioa_Length = its size, ln_Pri = precedence), CMD_WRITE plays ioa_Length bytes from
+ * ioa_Data ioa_Cycles times, ADIOF_PERVOL takes period and volume from the request. CloseDevice frees the channel. */
+#include <exec/types.h>
+#include <exec/io.h>
+#include <exec/ports.h>
+#include <exec/nodes.h>
+#include <proto/exec.h>
+#include "sound.h"
+
+/* devices/audio.h, the part we use (layout of struct IOAudio: IOStdReq 48 bytes, then these fields) */
+struct snd_IOAudio {
+    struct IOStdReq ioa_Request;
+    UWORD  ioa_AllocKey;
+    UBYTE *ioa_Data;
+    ULONG  ioa_Length;
+    UWORD  ioa_Period;
+    UWORD  ioa_Volume;
+    UWORD  ioa_Cycles;
+    struct Message ioa_WriteMsg;
+};
+#define SND_ADIOF_PERVOL  0x10               /* ADIOB_PERVOL = 4 */
+#define SND_ADIOF_NOWAIT  0x20               /* ADIOB_NOWAIT = 5: fail instead of waiting for a channel */
+#define SND_PAL_CLOCK     3546895UL
+
+static struct MsgPort      snd_port;
+static struct snd_IOAudio  snd_req;
+static UBYTE               snd_map[4] = { 1, 2, 4, 8 };   /* any single channel */
+static int                 snd_have, snd_inflight;
+static const UBYTE        *snd_data;
+static ULONG               snd_len;
+static UWORD               snd_period, snd_volume;
+
+int snd_open(void)
+{
+    LONG sig;
+    if (snd_have) return 0;
+    sig = AllocSignal(-1);
+    if (sig < 0) return -1;
+    snd_port.mp_Node.ln_Type = NT_MSGPORT; snd_port.mp_Flags = PA_SIGNAL;
+    snd_port.mp_SigBit = (UBYTE)sig; snd_port.mp_SigTask = FindTask(0);
+    snd_port.mp_MsgList.lh_Head = (struct Node *)&snd_port.mp_MsgList.lh_Tail;
+    snd_port.mp_MsgList.lh_Tail = 0;
+    snd_port.mp_MsgList.lh_TailPred = (struct Node *)&snd_port.mp_MsgList.lh_Head;
+    snd_req.ioa_Request.io_Message.mn_ReplyPort = &snd_port;
+    snd_req.ioa_Request.io_Message.mn_Length = sizeof snd_req;
+    snd_req.ioa_Request.io_Message.mn_Node.ln_Type = NT_REPLYMSG;
+    snd_req.ioa_Request.io_Message.mn_Node.ln_Pri = 0;     /* precedence: an ordinary sound, any program may steal the channel */
+    snd_req.ioa_Request.io_Flags = SND_ADIOF_NOWAIT;
+    snd_req.ioa_AllocKey = 0;
+    snd_req.ioa_Data = snd_map; snd_req.ioa_Length = sizeof snd_map;
+    if (OpenDevice((STRPTR)"audio.device", 0, (struct IORequest *)&snd_req, 0) != 0) {
+        FreeSignal(sig); snd_port.mp_SigTask = 0; return -2;
+    }
+    snd_have = 1; snd_inflight = 0;
+    return 0;
+}
+
+void snd_set_sample(const UBYTE *chip_data, ULONG len, ULONG rate, UWORD volume)
+{
+    snd_data = chip_data; snd_len = len & ~1UL;
+    snd_period = rate ? (UWORD)(SND_PAL_CLOCK / rate) : 0;
+    snd_volume = volume > 64 ? 64 : volume;
+}
+
+int snd_busy(void)
+{
+    if (!snd_have || !snd_inflight) return 0;
+    if (CheckIO((struct IORequest *)&snd_req)) { WaitIO((struct IORequest *)&snd_req); snd_inflight = 0; return 0; }
+    return 1;
+}
+
+int snd_play(void)
+{
+    if (!snd_have || !snd_data || snd_len < 2 || !snd_period) return 0;
+    if (snd_busy()) return 0;
+    snd_req.ioa_Request.io_Command = CMD_WRITE;
+    snd_req.ioa_Request.io_Flags = SND_ADIOF_PERVOL;
+    snd_req.ioa_Data = (UBYTE *)snd_data; snd_req.ioa_Length = snd_len;
+    snd_req.ioa_Period = snd_period; snd_req.ioa_Volume = snd_volume; snd_req.ioa_Cycles = 1;
+    SendIO((struct IORequest *)&snd_req);
+    snd_inflight = 1;
+    return 1;
+}
+
+void snd_close(void)
+{
+    if (!snd_have) return;
+    if (snd_inflight) { AbortIO((struct IORequest *)&snd_req); WaitIO((struct IORequest *)&snd_req); snd_inflight = 0; }
+    CloseDevice((struct IORequest *)&snd_req);
+    if (snd_port.mp_SigTask) { FreeSignal((LONG)snd_port.mp_SigBit); snd_port.mp_SigTask = 0; }
+    snd_have = 0; snd_data = 0;
+}
+
+ULONG snd_decimate(UBYTE *dst, const UBYTE *src, ULONG n, int shift)
+{
+    ULONG i, o = 0, step = 1UL << shift;
+    for (i = 0; i < n; i += step) dst[o++] = src[i];
+    return o;
+}

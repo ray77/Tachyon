@@ -1,0 +1,22 @@
+/* ui/sound.h - one 8-bit sample on one Paula channel through audio.device (Kickstart 1.3), for the notification
+ * sound of the chat interface. Freestanding: no libc, no devices/audio.h (the vbcc kick13 target ships none).
+ *
+ * The sample lives in Chip RAM (Paula reads it by DMA) and is played asynchronously (SendIO); a play request while
+ * the previous one still sounds is dropped. snd_open allocates any one of the four channels with ADIOF_NOWAIT, so a
+ * machine whose channels are all taken simply stays silent. */
+#ifndef TACHYON_UI_SOUND_H
+#define TACHYON_UI_SOUND_H
+#include <exec/types.h>
+#include <stdint.h>
+
+int  snd_open(void);                                   /* 0 = a channel is ours; <0 = no audio.device / no channel / no signal */
+void snd_close(void);                                  /* stops a running sample, frees the channel and the signal */
+/* The sample: signed 8-bit PCM in Chip RAM, len even and >= 2, rate in Hz (PAL period = 3546895 / rate).
+ * The buffer stays the caller's; it must outlive the last snd_play (snd_close waits for a running write). */
+void snd_set_sample(const UBYTE *chip_data, ULONG len, ULONG rate, UWORD volume);
+int  snd_play(void);                                   /* 1 = started, 0 = busy or no sample/channel */
+int  snd_busy(void);                                   /* 1 while a write is in flight */
+/* Decimate n signed 8-bit samples by 2^shift into dst (every 2^shift-th sample); returns the number written. */
+ULONG snd_decimate(UBYTE *dst, const UBYTE *src, ULONG n, int shift);
+
+#endif

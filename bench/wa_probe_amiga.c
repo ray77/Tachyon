@@ -46,6 +46,8 @@
 #include "../proto/histfile.h"
 #include "../ui/screen.h"
 #include "../ui/gui.h"
+#include "../ui/sound.h"
+static void notify_play(void);                 /* below: the notification sound on an incoming text */
 
 struct ExecBase *SysBase;
 struct DosLibrary *DOSBase;
@@ -463,6 +465,7 @@ static void on_text(void *ctx, const char *user, uint32_t device, int lid, const
     chat = chat_for(user, lid, pushname);
     if (chat < 0) { log_line(0, "gui: chat list full (32), text not shown"); return; }
     if (!gui_add_message(chat, 0, ts ? ts : now_unix(), utf8, (int)len, GUI_ST_READ)) log_line(0, "gui: message store full, text not shown");
+    notify_play();                                                       /* only live incoming texts; the history loader adds its rows directly */
 }
 static void on_sent(void *ctx, const char *user, uint32_t device, int lid, const char *text, const char *msg_id, int ok)
 {
@@ -484,6 +487,55 @@ static void on_ack(void *ctx, const char *msg_id, int status)
 }
 
 /* screen + GUI before the key computation, so the user sees the state from the first second; 0 = ok */
+/* The notification sound: SYS:notify.iff (IFF 8SVX, mono, 8-bit, uncompressed; tools/run-fsuae-net.sh copies
+ * build/notify.iff). The BODY is read in 1 KB pieces and decimated by 2^k straight into Chip RAM so that it fits
+ * NOTIFY_MAX bytes (Chip is ~13 KB short after the core buffers on the 2 MiB machine; the user's 13 KB at 22050 Hz
+ * become 6.6 KB at 11025 Hz), then audio.device plays it on each incoming text (on_text). Nothing fatal: no file,
+ * no channel or no Chip just means silence, with one log line. */
+#define NOTIFY_MAX 8192UL
+static int notify_ready;
+static void notify_load(void)
+{
+    BPTR f; UBYTE hdr[12], ch[8], vhdr[20]; ULONG rate = 0, body = 0, n, want; int shift = 0; UBYTE *dst; char l[120]; LONG r;
+    f = Open((STRPTR)"SYS:notify.iff", MODE_OLDFILE);
+    if (!f) return;                                                      /* no sound file: silent */
+    if (Read(f, hdr, 12) != 12 || hdr[0] != 'F' || hdr[1] != 'O' || hdr[2] != 'R' || hdr[3] != 'M' || hdr[8] != '8' || hdr[9] != 'S' || hdr[10] != 'V' || hdr[11] != 'X') {
+        Close(f); log_line(0, "sound: SYS:notify.iff is not an IFF 8SVX file"); return;
+    }
+    for (;;) {                                                           /* chunk walk: VHDR for the rate, stop at BODY */
+        if (Read(f, ch, 8) != 8) { Close(f); log_line(0, "sound: notify.iff has no BODY chunk"); return; }
+        n = ((ULONG)ch[4] << 24) | ((ULONG)ch[5] << 16) | ((ULONG)ch[6] << 8) | ch[7];
+        if (ch[0] == 'B' && ch[1] == 'O' && ch[2] == 'D' && ch[3] == 'Y') { body = n; break; }
+        if (ch[0] == 'V' && ch[1] == 'H' && ch[2] == 'D' && ch[3] == 'R' && n >= 20) {
+            if (Read(f, vhdr, 20) != 20) { Close(f); return; }
+            rate = ((ULONG)vhdr[12] << 8) | vhdr[13];                    /* samplesPerSec */
+            if (vhdr[15] != 0) { Close(f); log_line(0, "sound: notify.iff is Fibonacci-compressed, not supported"); return; }
+            Seek(f, (LONG)((n - 20) + (n & 1)), OFFSET_CURRENT);
+        } else Seek(f, (LONG)(n + (n & 1)), OFFSET_CURRENT);
+    }
+    if (!rate || body < 2) { Close(f); return; }
+    while ((body >> shift) > NOTIFY_MAX) shift++;
+    want = (body >> shift) & ~1UL;
+    dst = (UBYTE *)chip_alloc(0, want + 2);
+    if (!dst) { Close(f); log_line(0, "sound: no Chip RAM for the notification sample"); return; }
+    { ULONG left = body, out = 0; UBYTE piece[1024];
+      while (left && out < want) {
+          ULONG take = left < sizeof piece ? left : sizeof piece;
+          take &= ~((1UL << shift) - 1); if (!take) take = left;
+          r = Read(f, piece, (LONG)take);
+          if (r <= 0) break;
+          out += snd_decimate(dst + out, piece, (ULONG)r, shift);
+          left -= (ULONG)r;
+      }
+      want = out & ~1UL; }
+    Close(f);
+    if (snd_open() != 0) { log_line(0, "sound: audio.device gave no channel, notifications stay silent"); return; }
+    snd_set_sample(dst, want, rate >> shift, 64);
+    notify_ready = 1;
+    wa_fmt(l, sizeof l, "sound: notify.iff %u bytes at %u Hz -> %u bytes in Chip RAM at %u Hz, one audio channel", body, rate, want, rate >> shift); log_line(0, l);
+}
+static void notify_play(void) { if (notify_ready) snd_play(); }
+
 static int gui_start(void)
 {
     uint32_t t0 = now_ms(), i; int rc; char l[160];
@@ -498,6 +550,7 @@ static int gui_start(void)
     if (!gui_arena) { gui_arena = (UBYTE *)AllocMem(GUI_ARENA_SIZE, MEMF_PUBLIC | MEMF_CLEAR); gui_arena_chip = 0; }
     if (!gui_arena || gui_init(gui_arena, GUI_ARENA_SIZE) != 0) { log_line(0, "gui: no memory for the 32 KiB arena - running without the GUI"); scr_close(); screen_open = 0; return -1; }
     gui_on = 1;
+    notify_load();                                                       /* before the core buffers, so the sample gets its Chip RAM first */
     gui_set_tz(3600);                                                    /* CET; summer time would need +7200 */
     if (!now_unix() && host_now[0] && (unix_base = clockstr_to_unix(host_now)) != 0) unix_base_ms = now_ms();   /* the Amiga clock is unset: host time */
     gui_set_time(now_unix());
@@ -636,6 +689,7 @@ static int io_reconnect(void *ctx) { (void)ctx; return bsdsock_connect(&net, wa_
 static void finish(void)
 {
     BPTR done;
+    snd_close();
     if (screen_open) { scr_close(); screen_open = 0; }
     if (gui_arena) { FreeMem(gui_arena, GUI_ARENA_SIZE); gui_arena = 0; }
     bsdsock_close(&net);

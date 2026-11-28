@@ -102,6 +102,9 @@ NCACHE=${NOISE_CACHE:-$ROOT/build/wa_noise_cache.bin}
 # TLS certificate cache (leaf fingerprint + prepared RSA key, x509_cache_write): skips the RSA chain verification
 TCACHE=${TLS_CACHE_FILE:-$ROOT/build/wa_tls_cache.bin}
 [ -f "$TCACHE" ] && cp "$TCACHE" "$DH0/tlscache.bin"
+# notification sound (IFF 8SVX, the GUI plays it on incoming texts; absent = silent)
+NOTIFY=${NOTIFY:-$ROOT/build/notify.iff}
+[ -f "$NOTIFY" ] && cp "$NOTIFY" "$DH0/notify.iff"
 # pairing / login mode (make run-pair, docs/PROTOCOL.md 11): SYS:pair.txt switches the probe to it; the credentials record
 # travels in both directions so a paired Amiga logs in on the next run (PAIR_CREDS, default build/tachyon-a500.creds)
 PAIR=${PAIR:-0}

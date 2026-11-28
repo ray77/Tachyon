@@ -198,6 +198,10 @@ Die Chat-Oberfläche des Clients auf dem Hires-Schirm aus dem vorigen Abschnitt:
 
 Palette (`gui_palette`, 0x0RGB): 0 Schwarz, 1 `011` Gesprächshintergrund, 2 `EEE` Weiß, 3 `2D6` Grün, 4 `054` eigene Blase, 5 `223` Kopf/Blasen, 6 `ACB` Hellgrau, 7 `89A` Grau, 8 `112` Listenhintergrund, 9 `E55` Rot, 10 `ED5` Gelb, 11 `5BE` Blau (gelesen), 12 `234` Auswahl/Hilfe, 13 `033` Kantenglättung eigene Blase, 14 `456` Rahmen, 15 `123` Eingabe. `gui_redraw_all` lädt sie; die `SCR_PAL_*`-Nummern aus `screen.h` gelten in der GUI nicht.
 
+### Benachrichtigungston
+
+`ui/sound.c` spielt ein 8-Bit-Sample über audio.device (Kickstart 1.3): `OpenDevice` mit Belegungskarte `{1,2,4,8}` und `ADIOF_NOWAIT` nimmt irgendeinen freien Kanal, `CMD_WRITE` mit `ADIOF_PERVOL` (Periode = 3 546 895 / Rate, Lautstärke 64, ein Zyklus) spielt asynchron per `SendIO`; läuft noch ein Sample, wird der neue Anstoß verworfen. Kein `devices/audio.h` im vbcc-Target, die `IOAudio`-Felder (AllocKey, Data, Length, Period, Volume, Cycles, WriteMsg hinter dem `IOStdReq`) stehen in `sound.c`. Das Glue lädt `SYS:notify.iff` (IFF 8SVX, mono, unkomprimiert; `tools/run-fsuae-net.sh` kopiert `build/notify.iff`, Variable `NOTIFY`) in 1-KB-Stücken und dezimiert es um 2^k direkt ins Chip-RAM, bis es in 8 KB passt (13 KB bei 22 050 Hz → 6,6 KB bei 11 025 Hz), vor den Core-Puffern. Gespielt wird bei jedem live eingehenden Text (`on_text`), nicht beim Laden des Verlaufs. Fehlt Datei, Kanal oder Chip-RAM, bleibt es still (eine Logzeile).
+
 ### Tasten
 
 | Taste | Wirkung |
