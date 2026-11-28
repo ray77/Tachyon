@@ -984,7 +984,7 @@ static void draw_list_entry(int pos)
         }
         maxp = limit - c; if (maxp < 0) maxp = 0;
         cells_put(c, ch->prev, ch->prev_len > maxp ? maxp : ch->prev_len, ch->unread ? P_LTGREY : P_GREY, bg, 0, limit);
-    } else cells_puts(1, ch->jid, P_GREY, bg, 0, 19);
+    }                                                   /* no message yet: the line stays empty (never the JID, the user's rule of live run 22) */
     flush_cells(SLOT_LIST + 2 * pos + 1, 0, LIST_COLS, y + 8);
     ch->dirty = 0;
 }
