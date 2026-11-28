@@ -219,6 +219,14 @@ build/histsync_test: tests/histsync_test.c proto/histsync.c proto/histsync.h pro
 histsync-test: build/histsync_test
 	./build/histsync_test tests/vectors/histsync_bootstrap.bin tests/vectors/histsync_vectors.txt
 
+# the local store (proto/store.c, docs/STORE.md): chats record file + append-only message log, files under build/
+.PHONY: store-test
+build/store_test: tests/store_test.c proto/store.c proto/store.h
+	@mkdir -p build
+	$(HOSTCC) $(HOST_CFLAGS) -fsanitize=address,undefined -Iproto tests/store_test.c proto/store.c -o $@
+store-test: build/store_test
+	./build/store_test build
+
 .PHONY: nextkeys-test
 build/nextkeys_test: tests/nextkeys_test.c proto/nextkeys.c proto/nextkeys.h $(CRYPTO_SRC)
 	@mkdir -p build
@@ -263,6 +271,7 @@ host-test: build/x25519_test build/ed25519_test build/sha256_test build/aes_test
 	./build/blitgcm_test
 	$(MAKE) inflate-test
 	$(MAKE) histsync-test
+	$(MAKE) store-test
 	$(MAKE) nextkeys-test
 	$(MAKE) clientpayload-test
 	$(MAKE) pairing-test
