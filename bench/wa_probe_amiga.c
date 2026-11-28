@@ -307,7 +307,7 @@ static int store_tail_cb(void *ctx, int chat, uint32_t ref, int from_me, uint32_
 {
     int g = gui_of_store(chat); (void)ctx; (void)ref; (void)source; (void)kind;
     if (g >= 0) gui_add_message(g, from_me, ts, text, (int)len, from_me ? status : GUI_ST_READ);
-    return 0;
+    return 1;                                                           /* 1 = go on (0 would stop the load after the first line, live run 22) */
 }
 static int self_chat(void);                                              /* below: the "Du" chat */
 static void store_start(void)
