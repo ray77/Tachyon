@@ -634,6 +634,7 @@ static void notify_idle(void)
     if (snd_last_error()) { wa_fmt(l, sizeof l, "sound: io_Error %u", (uint32_t)snd_last_error(), 0); log_line(0, l); }
 }
 
+static void gui_log(const char *line) { log_line(0, line); }
 static int gui_start(void)
 {
     uint32_t t0 = now_ms(), i; int rc; char l[160];
@@ -648,6 +649,7 @@ static int gui_start(void)
     if (!gui_arena) { gui_arena = (UBYTE *)AllocMem(GUI_ARENA_SIZE, MEMF_PUBLIC | MEMF_CLEAR); gui_arena_chip = 0; }
     if (!gui_arena || gui_init(gui_arena, GUI_ARENA_SIZE) != 0) { log_line(0, "gui: no memory for the 32 KiB arena - running without the GUI"); scr_close(); screen_open = 0; return -1; }
     gui_on = 1;
+    gui_set_log(gui_log);                                                /* the GUI's one-time notes ("emoji: unknown U+XXXX") go to the probe log */
     notify_load();                                                       /* before the core buffers, so the sample gets its Chip RAM first */
     gui_set_tz(3600);                                                    /* CET; summer time would need +7200 */
     if (!now_unix() && host_now[0] && (unix_base = clockstr_to_unix(host_now)) != 0) unix_base_ms = now_ms();   /* the Amiga clock is unset: host time */
