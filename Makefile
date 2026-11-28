@@ -211,6 +211,14 @@ build/inflate_test: tests/inflate_test.c proto/inflate.c proto/inflate.h
 inflate-test: build/inflate_test
 	./build/inflate_test tests/vectors/inflate.txt tests/vectors/histsync_bootstrap.bin
 
+# history bootstrap parser (proto/histsync.c, docs/SIGNAL.md 7): whatsmeow's own HistorySync encoding streamed through inflate
+.PHONY: histsync-test
+build/histsync_test: tests/histsync_test.c proto/histsync.c proto/histsync.h proto/inflate.c proto/inflate.h proto/pb.h
+	@mkdir -p build
+	$(HOSTCC) $(HOST_CFLAGS) -fsanitize=address,undefined -Iproto tests/histsync_test.c proto/histsync.c proto/inflate.c -o $@
+histsync-test: build/histsync_test
+	./build/histsync_test tests/vectors/histsync_bootstrap.bin tests/vectors/histsync_vectors.txt
+
 .PHONY: nextkeys-test
 build/nextkeys_test: tests/nextkeys_test.c proto/nextkeys.c proto/nextkeys.h $(CRYPTO_SRC)
 	@mkdir -p build
@@ -254,6 +262,7 @@ host-test: build/x25519_test build/ed25519_test build/sha256_test build/aes_test
 	./build/blitaes_test
 	./build/blitgcm_test
 	$(MAKE) inflate-test
+	$(MAKE) histsync-test
 	$(MAKE) nextkeys-test
 	$(MAKE) clientpayload-test
 	$(MAKE) pairing-test
