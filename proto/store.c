@@ -220,6 +220,19 @@ int store_flush(store *s)
     return STORE_OK;
 }
 
+int store_wipe(store *s)
+{
+    const store_io *io = s->io; int r1, r2; uint32_t n;
+    /* the log first: a crash after it leaves chat records whose references point past the (empty) log - store_open drops
+     * those; the other order could leave a fresh chats file beside an old log, which would be harmless too but wastes it */
+    r1 = io->replace(io->ctx, STORE_FILE_MSGS, s->img, 0);
+    st_zero(s->chat, sizeof s->chat);
+    s->n = 0; s->buf_len = 0; s->log_len = 0; s->dirty = 0; s->log_truncated = 0;
+    n = image(s);                                                               /* header with 0 chats, log length 0, checksum */
+    r2 = io->replace(io->ctx, STORE_FILE_CHATS, s->img, n);
+    return (r1 == 0 && r2 == 0) ? STORE_OK : STORE_ERR_IO;
+}
+
 /* ---- loading the tails ------------------------------------------------------------------------------------- */
 /* a record is whole inside `avail` bytes: its length, else 0 */
 static uint32_t rec_whole(const uint8_t *rec, uint32_t avail)

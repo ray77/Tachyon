@@ -97,6 +97,12 @@ Nachrichten hat Zeit 0 und geht zuerst). 8 Nachrichten je Chat im Fenster, der T
 einer UTF-8-Grenze gekürzt. Speicherbedarf des Moduls ≈ 11,3 KB (Chats 5,2 KB, Schreibpuffer 2 KB, Dateibild 4,4 KB) plus
 der Ladepuffer des Aufrufers (16 KB in der Demo), nur beim Start.
 
+**Historie löschen** (`store_wipe`, Hilfe-Button der GUI): beide Dateien werden über `io.replace` geleert – erst das Log
+(0 Byte), dann die Chatdatei als leeres gültiges Bild (Kopf mit 0 Sätzen, Loglänge 0, Prüfsumme) –, der Speicher auf 0 Chats
+gesetzt, der nächste `store_add` beginnt bei Offset 0. Ein Absturz zwischen den beiden Schritten hinterlässt Chatsätze mit
+Verweisen hinter dem (leeren) Logende, die `store_open` verwirft. Keine eigene `delete`-Operation in der `store_io` nötig.
+Sitzungs-, Zugangs-, Prekey- und Cache-Dateien kennt der Store nicht und lässt sie unberührt.
+
 ## 4. Einbindung (geplant; das Glue `bench/wa_probe_amiga.c` gehört der Integrations-Session)
 
 | Stelle im Glue | Aufruf |

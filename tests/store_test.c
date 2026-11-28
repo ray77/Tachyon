@@ -218,6 +218,21 @@ int main(int argc, char **argv)
     r = store_open(&S, &io);
     check(r == 0 && S.log_len == 30 && store_chat_get(&S, "4917612345678", "", 0) == 0, "F12 chats file gone, log kept: fresh chats, appends continue behind the old log");
 
+    /* H. "Historie löschen": both files emptied, store reset, usable again */
+    store_chat_name(&S, 0, "Anna", STORE_NAME_PUSH); store_add(&S, 0, 0, 5, STORE_ST_READ, 0, 0, "vorher", 6, &ref0); store_flush(&S);
+    replaces = 0;
+    check(store_wipe(&S) == STORE_OK && replaces == 2, "H1 wipe: two atomic replaces (log, then chats)");
+    check(S.n == 0 && S.log_len == 0 && S.buf_len == 0 && !store_dirty(&S) && store_chat_find(&S, "4917612345678", "") < 0, "H2 store reset in memory");
+    check(io_size(0, STORE_FILE_MSGS) == 0 && io_size(0, STORE_FILE_CHATS) == STORE_HDR_SIZE + 4, "H3 log empty, chats file an empty valid image");
+    r = store_open(&T, &io);
+    check(r == 0 && T.n == 0 && T.log_len == 0 && !T.log_truncated, "H4 reopen: a valid empty store");
+    ng = 0; check(store_load_tail(&T, scratch, sizeof scratch, sink, 0) == 0 && ng == 0, "H5 nothing to load");
+    c0 = store_chat_get(&T, "4917612345678", "", 0);
+    check(c0 == 0 && store_add(&T, c0, 1, 6, STORE_ST_PENDING, 0, 0, "nachher", 7, &ref1) == 0 && ref1 == 0 && store_flush(&T) == 0, "H6 adding after the wipe starts the log at offset 0");
+    r = store_open(&S, &io); ng = 0; n = store_load_tail(&S, scratch, sizeof scratch, sink, 0);
+    check(r == 1 && n == 1 && find_got(0, "nachher") >= 0 && find_got(0, "vorher") < 0, "H7 only the new message is back");
+    check(store_wipe(&S) == STORE_OK && store_wipe(&S) == STORE_OK && io_size(0, STORE_FILE_MSGS) == 0, "H8 wiping twice is fine");
+
     /* G. sizes */
     check(STORE_REC_SIZE == 138 && STORE_IMG_MAX == 4432, "G1 record 138 bytes, image 4432");
     printf("store: %u bytes in memory (chats %u, buffer %u, image %u)\n", (unsigned)sizeof(store), (unsigned)sizeof(S.chat), STORE_BUF, STORE_IMG_MAX);
