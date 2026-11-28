@@ -47,6 +47,7 @@
 #include "../ui/screen.h"
 #include "../ui/gui.h"
 #include "../ui/sound.h"
+#include "../proto/store.h"
 static void notify_play(void);                 /* below: the notification sound on an incoming text */
 
 struct ExecBase *SysBase;
@@ -218,12 +219,13 @@ static uint32_t unix_base, unix_base_ms;                             /* the serv
 static int gui_in, gui_quit;                                         /* reentrancy guard; Esc Esc / Amiga-Q seen */
 static uint32_t gui_ticks, gui_tick_sum, gui_tick_max, gui_sec_last, gui_slow_ticks;
 static UBYTE chat_named[GUI_MAX_CHATS];                              /* 1 = the chat shows a pushname, not the number */
+static UBYTE chat_lidkey[GUI_MAX_CHATS];                             /* 1 = keyed by a LID whose number is unknown, shown as "Kontakt" */
 /* lines composed in the GUI wait here for the core's chat_input_to (one per linger-loop iteration, at most 1 s later) */
-struct out_line { char user[32]; int lid; ULONG gui_id; int len; char text[504]; };
-static struct out_line outq[4]; static int outq_head, outq_n; static ULONG sending_gui_id;
+struct out_line { char user[32]; int lid; ULONG gui_id; int len; int st_chat; uint32_t st_ref; char text[504]; };
+static struct out_line outq[4]; static int outq_head, outq_n; static ULONG sending_gui_id; static int sending_st_chat = -1; static uint32_t sending_st_ref;
 static uint32_t outq_pushed, outq_woken;                                 /* lines queued / early returns from io_recv (one per line) */
 /* our message ids on the wire -> GUI message ids, for the server's <ack> and the peer's <receipt> */
-struct sent_ref { char msg_id[24]; ULONG gui_id; }; static struct sent_ref sent[8]; static int sent_next;
+struct sent_ref { char msg_id[24]; ULONG gui_id; int st_chat; uint32_t st_ref; }; static struct sent_ref sent[8]; static int sent_next;
 
 static int str_eq(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
 static void scpy(char *d, const char *s, uint32_t cap) { uint32_t i = 0; while (s[i] && i + 1 < cap) { d[i] = s[i]; i++; } d[i] = 0; }
@@ -248,6 +250,94 @@ static uint32_t clockstr_to_unix(const char *s)                      /* days fro
     return (era * 146097 + doe - 719468) * 86400UL + dig(s + 8, 2) * 3600UL + dig(s + 10, 2) * 60UL + dig(s + 12, 2);
 }
 static int is_self(const char *user, int lid) { return str_eq(user, creds.jid_user) || (lid && creds.lid_user[0] && str_eq(user, creds.lid_user)); }
+/* ---- the local store (docs/STORE.md): SYS:tachyon.chats + SYS:tachyon.msgs hold the chats, names and the last lines
+ * this device saw. Loaded at start into the chat list (before the login), fed from chat_for / on_text / the send path /
+ * on_ack, flushed in the idle receive slice and in finish. The 11.8 KB store struct lives in Chip RAM (model only). */
+static store *st; static int store_on;
+static signed char gui2store[GUI_MAX_CHATS];                             /* GUI chat -> store chat, -1 = none */
+#define ST_SCRATCH 2048                                                  /* store_load_tail's read buffer (Chip, Fast is the scarce one) */
+static const char *st_fname(int file) { return file == STORE_FILE_CHATS ? "SYS:tachyon.chats" : "SYS:tachyon.msgs"; }
+static int32_t st_size(void *ctx, int file)
+{
+    BPTR f = Open((STRPTR)st_fname(file), MODE_OLDFILE); LONG n; (void)ctx;
+    if (!f) return -1;
+    Seek(f, 0, OFFSET_END); n = Seek(f, 0, OFFSET_BEGINNING); Close(f);
+    return n;
+}
+static int32_t st_read(void *ctx, int file, uint32_t off, void *buf, uint32_t n)
+{
+    BPTR f = Open((STRPTR)st_fname(file), MODE_OLDFILE); LONG got; (void)ctx;
+    if (!f) return -1;
+    if (Seek(f, (LONG)off, OFFSET_BEGINNING) < 0) { Close(f); return -1; }
+    got = Read(f, buf, (LONG)n); Close(f);
+    return got;
+}
+static int st_append(void *ctx, int file, const void *buf, uint32_t n)
+{
+    BPTR f = Open((STRPTR)st_fname(file), MODE_READWRITE); LONG w; (void)ctx;
+    if (!f) f = Open((STRPTR)st_fname(file), MODE_NEWFILE);
+    if (!f) return -1;
+    Seek(f, 0, OFFSET_END); w = Write(f, (APTR)buf, (LONG)n); Close(f);
+    return w == (LONG)n ? 0 : -1;
+}
+static int st_replace(void *ctx, int file, const void *buf, uint32_t n)
+{
+    const char *tmp = file == STORE_FILE_CHATS ? "SYS:tachyon.chats.tmp" : "SYS:tachyon.msgs.tmp";
+    BPTR f = Open((STRPTR)tmp, MODE_NEWFILE); LONG w; (void)ctx;
+    if (!f) return -1;
+    w = Write(f, (APTR)buf, (LONG)n); Close(f);
+    if (w != (LONG)n) return -1;
+    DeleteFile((STRPTR)st_fname(file));
+    return Rename((STRPTR)tmp, (STRPTR)st_fname(file)) ? 0 : -1;
+}
+static const store_io st_io = { 0, st_size, st_read, st_append, st_replace };
+static int gui_of_store(int sc) { int g; for (g = 0; g < GUI_MAX_CHATS; g++) if (gui2store[g] == sc) return g; return -1; }
+/* ties a GUI chat to its store chat (creating it), records a pushname; number/lidstr may be empty */
+static void store_bind(int g, const char *number, const char *lidstr, const char *pushname)
+{
+    int sc;
+    if (!store_on || g < 0) return;
+    if (gui2store[g] < 0) {
+        sc = store_chat_get(st, number ? number : "", lidstr ? lidstr : "", 0);
+        if (sc < 0) return;
+        gui2store[g] = (signed char)sc;
+        if (!chat_named[g] && st->chat[sc].name[0]) { gui_set_chat_name(g, st->chat[sc].name); chat_named[g] = 1; }
+    } else sc = gui2store[g];
+    if (pushname && *pushname) store_chat_name(st, sc, pushname, STORE_NAME_PUSH);
+}
+static int store_tail_cb(void *ctx, int chat, uint32_t ref, int from_me, uint32_t ts, int status, int source, int kind, const char *text, uint32_t len)
+{
+    int g = gui_of_store(chat); (void)ctx; (void)ref; (void)source; (void)kind;
+    if (g >= 0) gui_add_message(g, from_me, ts, text, (int)len, from_me ? status : GUI_ST_READ);
+    return 0;
+}
+static void store_start(void)
+{
+    int r, sc, g, i; char l[120];
+    for (i = 0; i < GUI_MAX_CHATS; i++) gui2store[i] = -1;
+    st = (store *)chip_alloc(0, sizeof(store));
+    if (!st) { log_line(0, "store: no Chip RAM for the store, history off"); return; }
+    r = store_open(st, &st_io);
+    if (r < 0) { wa_fmt(l, sizeof l, "store: %s, starting empty", store_errstr(r), 0); log_line(0, l); }
+    store_on = 1;
+    for (sc = 0; sc < (int)st->n; sc++) {
+        const store_chat *c = &st->chat[sc]; char jid[GUI_JID_MAX];
+        if (is_self(c->user, 0) || (c->lid[0] && is_self(c->lid, 1))) { g = gui_find_chat(self_jid); if (g < 0) g = gui_add_chat(self_jid, "Du"); }
+        else {
+            store_chat_jid(st, sc, jid, sizeof jid);
+            g = gui_find_chat(jid);
+            if (g < 0) g = gui_add_chat(jid, c->name[0] ? c->name : c->user[0] ? c->user : "Kontakt");
+            if (g >= 0) { chat_named[g] = c->name[0] != 0; chat_lidkey[g] = (UBYTE)(!c->user[0] && !c->name[0]); }
+        }
+        if (g >= 0) gui2store[g] = (signed char)sc;
+    }
+    { uint32_t t0 = now_ms(); UBYTE *scratch = (UBYTE *)chip_alloc(0, ST_SCRATCH); int loaded = store_load_tail(st, scratch, scratch ? ST_SCRATCH : 0, store_tail_cb, 0);
+      for (g = gui_chat_count() - 1; g >= 0; g--) gui_select_chat(g);   /* loading counted the old lines as unread: clear, end on chat 0 */
+      wa_fmt(l, sizeof l, "store: %u chats, %u lines loaded from SYS:tachyon.chats/.msgs", (uint32_t)st->n, (uint32_t)(loaded < 0 ? 0 : loaded));
+      log_line(0, l); wa_fmt(l, sizeof l, "store: loading took %u ms", now_ms() - t0, 0); log_line(0, l); }
+}
+static void store_idle(void) { if (store_on && store_dirty(st)) store_flush(st); }
+
 /* the session entry that knows this address (its own or the device's other address), 0 when none */
 static const sig_entry *entry_for(const char *user)
 {
@@ -264,14 +354,13 @@ static const sig_entry *entry_for(const char *user)
  * the number as the name once seen */
 /* The list shows the name, else the phone number, never a LID (the user's rule, live run 17): a chat keyed by a LID
  * whose number is still unknown is labelled "Kontakt" until a pushname or the number arrives. chat_lidkey marks it. */
-static UBYTE chat_lidkey[GUI_MAX_CHATS];
 static int chat_for(const char *user, int lid, const char *pushname)
 {
     char jid[GUI_JID_MAX]; int c; const sig_entry *e;
-    if (is_self(user, lid)) { c = gui_find_chat(self_jid); return c >= 0 ? c : gui_add_chat(self_jid, "Du"); }
+    if (is_self(user, lid)) { c = gui_find_chat(self_jid); if (c < 0) c = gui_add_chat(self_jid, "Du"); store_bind(c, creds.jid_user, creds.lid_user, 0); return c; }
     wa_fmt(jid, sizeof jid, "%s@%s", user, lid ? "lid" : "s.whatsapp.net");
     c = gui_find_chat(jid);
-    e = c < 0 ? entry_for(user) : 0;
+    e = entry_for(user);
     if (c < 0 && e) {                                                    /* the device's other address may already have a chat */
         wa_fmt(jid, sizeof jid, "%s@%s", e->user, e->lid ? "lid" : "s.whatsapp.net");
         c = gui_find_chat(jid);
@@ -283,10 +372,13 @@ static int chat_for(const char *user, int lid, const char *pushname)
     if (c < 0) {
         c = gui_add_chat(jid, pushname && *pushname ? pushname : lid ? "Kontakt" : user);
         if (c >= 0) { chat_named[c] = pushname && *pushname; chat_lidkey[c] = (UBYTE)(lid && !chat_named[c]); }
-        return c;
-    }
-    if (pushname && *pushname && !chat_named[c]) { gui_set_chat_name(c, pushname); chat_named[c] = 1; chat_lidkey[c] = 0; }
+    } else if (pushname && *pushname && !chat_named[c]) { gui_set_chat_name(c, pushname); chat_named[c] = 1; chat_lidkey[c] = 0; }
     else if (!lid && chat_lidkey[c]) { gui_set_chat_name(c, user); chat_lidkey[c] = 0; }   /* the number became known: it replaces "Kontakt" */
+    if (c >= 0) {                                                        /* the store learns both addresses and the name */
+        const char *num = lid ? "" : user, *ls = lid ? user : "";
+        if (e) { if (e->lid) { ls = e->user; num = e->alt; } else { num = e->user; ls = e->alt; } }
+        store_bind(c, num, ls, pushname);
+    }
     return c;
 }
 /* ---- the phone's history bootstrap (docs/SIGNAL.md 7), OFF in the default build: decided against on 2026-11-28 (the user
@@ -392,8 +484,8 @@ static void on_history(void *ctx, const struct hs_result *r, uint32_t sync_type,
 
 #endif /* WA_HISTSYNC */
 
-static void remember_sent(const char *msg_id, ULONG gui_id) { scpy(sent[sent_next & 7].msg_id, msg_id, sizeof sent[0].msg_id); sent[sent_next & 7].gui_id = gui_id; sent_next++; }
-static ULONG lookup_sent(const char *msg_id) { int i; for (i = 0; i < 8; i++) if (sent[i].msg_id[0] && str_eq(sent[i].msg_id, msg_id)) return sent[i].gui_id; return 0; }
+static void remember_sent(const char *msg_id, ULONG gui_id, int st_chat, uint32_t st_ref) { struct sent_ref *r = &sent[sent_next & 7]; scpy(r->msg_id, msg_id, sizeof r->msg_id); r->gui_id = gui_id; r->st_chat = st_chat; r->st_ref = st_ref; sent_next++; }
+static struct sent_ref *lookup_sent(const char *msg_id) { int i; for (i = 0; i < 8; i++) if (sent[i].msg_id[0] && str_eq(sent[i].msg_id, msg_id)) return &sent[i]; return 0; }
 
 /* GUI_ACT_SEND: the composed line becomes a pending bubble and waits in the queue for the core */
 static void queue_outgoing(void)
@@ -405,6 +497,8 @@ static void queue_outgoing(void)
     id = gui_add_message(chat, 1, now_unix(), utf8, n, GUI_ST_PENDING);
     if (outq_n >= 4) { gui_set_status(chat, id, GUI_ST_FAILED); log_line(0, "chat: outgoing queue full, line dropped"); return; }
     o = &outq[(outq_head + outq_n) & 3]; outq_n++; outq_pushed++;
+    o->st_chat = -1; o->st_ref = 0;
+    if (store_on && chat >= 0 && gui2store[chat] >= 0) { o->st_chat = gui2store[chat]; store_add(st, o->st_chat, 1, now_unix(), STORE_ST_PENDING, STORE_SRC_LOCAL, STORE_KIND_TEXT, utf8, (uint32_t)n, &o->st_ref); }
     for (i = 0; jid[i] && jid[i] != '@' && i + 1 < (int)sizeof o->user; i++) o->user[i] = jid[i];
     o->user[i] = 0; o->lid = jid[i] == '@' && jid[i + 1] == 'l'; o->gui_id = id; o->len = n;
     for (i = 0; i <= n; i++) o->text[i] = utf8[i];
@@ -416,7 +510,7 @@ static int chat_input_to(void *ctx, char *user, uint32_t ucap, uint32_t *device,
     if (outq_n) {
         struct out_line *o = &outq[outq_head & 3]; uint32_t i;
         outq_head++; outq_n--;
-        scpy(user, o->user, ucap); *lid = o->lid; sending_gui_id = o->gui_id;
+        scpy(user, o->user, ucap); *lid = o->lid; sending_gui_id = o->gui_id; sending_st_chat = o->st_chat; sending_st_ref = o->st_ref;
         for (i = 0; i < (uint32_t)o->len && i + 1 < cap; i++) line[i] = o->text[i];
         line[i] = 0;
         return 1;
@@ -479,25 +573,30 @@ static void on_text(void *ctx, const char *user, uint32_t device, int lid, const
     chat = chat_for(user, lid, pushname);
     if (chat < 0) { log_line(0, "gui: chat list full (32), text not shown"); return; }
     if (!gui_add_message(chat, 0, ts ? ts : now_unix(), utf8, (int)len, GUI_ST_READ)) log_line(0, "gui: message store full, text not shown");
+    if (store_on && gui2store[chat] >= 0) store_add(st, gui2store[chat], 0, ts ? ts : now_unix(), STORE_ST_READ, STORE_SRC_LOCAL, STORE_KIND_TEXT, utf8, len, 0);
     notify_play();                                                       /* only live incoming texts; the history loader adds its rows directly */
 }
 static void on_sent(void *ctx, const char *user, uint32_t device, int lid, const char *text, const char *msg_id, int ok)
 {
-    ULONG gid = sending_gui_id; (void)ctx; (void)device;
-    sending_gui_id = 0;
+    ULONG gid = sending_gui_id; int sc = sending_st_chat; uint32_t sref = sending_st_ref; (void)ctx; (void)device;
+    sending_gui_id = 0; sending_st_chat = -1; sending_st_ref = 0;
     if (!gui_on) return;
     if (!gid) {                                                          /* the scripted CHAT_SEND text or a console line */
         int chat = chat_for(user, lid, 0);
         if (chat < 0) return;
         gid = gui_add_message(chat, 1, now_unix(), text, -1, ok ? GUI_ST_PENDING : GUI_ST_FAILED);
-    } else if (!ok) gui_set_status(-1, gid, GUI_ST_FAILED);
-    if (ok && gid && msg_id && msg_id[0]) remember_sent(msg_id, gid);
+        sc = -1;
+        if (store_on && gui2store[chat] >= 0) { sc = gui2store[chat]; store_add(st, sc, 1, now_unix(), ok ? STORE_ST_PENDING : STORE_ST_FAILED, STORE_SRC_LOCAL, STORE_KIND_TEXT, text, (uint32_t)str_len(text), &sref); }
+    } else if (!ok) { gui_set_status(-1, gid, GUI_ST_FAILED); if (store_on && sc >= 0) store_set_status(st, sc, sref, STORE_ST_FAILED); }
+    if (ok && gid && msg_id && msg_id[0]) remember_sent(msg_id, gid, sc, sref);
 }
 static void on_ack(void *ctx, const char *msg_id, int status)
 {
-    ULONG gid; (void)ctx;
-    if (!gui_on || !(gid = lookup_sent(msg_id))) return;
-    gui_set_status(-1, gid, status == WA_MSG_SENT ? GUI_ST_SENT : status == WA_MSG_DELIVERED ? GUI_ST_DELIVERED : status == WA_MSG_READ ? GUI_ST_READ : GUI_ST_FAILED);
+    struct sent_ref *r; int gs; (void)ctx;
+    if (!gui_on || !(r = lookup_sent(msg_id))) return;
+    gs = status == WA_MSG_SENT ? GUI_ST_SENT : status == WA_MSG_DELIVERED ? GUI_ST_DELIVERED : status == WA_MSG_READ ? GUI_ST_READ : GUI_ST_FAILED;
+    gui_set_status(-1, r->gui_id, gs);
+    if (store_on && r->st_chat >= 0) store_set_status(st, r->st_chat, r->st_ref, gs);       /* GUI_ST_* == STORE_ST_* */
 }
 
 /* screen + GUI before the key computation, so the user sees the state from the first second; 0 = ok */
@@ -589,6 +688,7 @@ static int gui_start(void)
     gui_set_time(now_unix());
     wa_fmt(self_jid, sizeof self_jid, "%s@s.whatsapp.net", creds.jid_user[0] ? creds.jid_user : "0");
     if (creds.jid_user[0]) gui_add_chat(self_jid, "Du");
+    store_start();                                                       /* the chats, names and last lines this device saw */
     if (chat_peer[0]) chat_for(chat_peer, 0, 0);
     if (sessions) for (i = 0; i < sessions->n; i++)                   /* one entry per device; a LID-only entry (number unknown) waits for its first text */
         if (!sessions->e[i].lid || sessions->e[i].alt[0] || is_self(sessions->e[i].user, 1)) chat_for(sessions->e[i].user, sessions->e[i].lid, 0);
@@ -713,6 +813,7 @@ static int32_t io_recv(void *ctx, uint8_t *p, uint32_t cap, uint32_t timeout_ms)
         if (r > 0) { if (now_ms() - gui_last_tick >= 200) gui_tick(); return r; }
         gui_tick();                                              /* a key (woken) or the slice's end */
         log_flush();                                             /* the line is idle: write the collected log lines */
+        store_idle();                                            /* and the store's pending appends / chat records */
         if (outq_pushed != outq_woken) { outq_woken = outq_pushed; return 0; }   /* a line was typed: back to the core once, so the chat loop sends it
                                                                                   * before its next wait (outside the chat loop the core just waits again) */
         used = now_ms() - t0;
@@ -725,6 +826,7 @@ static int io_reconnect(void *ctx) { (void)ctx; return bsdsock_connect(&net, wa_
 static void finish(void)
 {
     BPTR done;
+    store_idle();
     snd_close();
     if (screen_open) { scr_close(); screen_open = 0; }
     if (gui_arena) { FreeMem(gui_arena, GUI_ARENA_SIZE); gui_arena = 0; }

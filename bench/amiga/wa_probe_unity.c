@@ -36,6 +36,11 @@
 #include "../../ui/qr.c"
 #include "../../ui/screen.c"
 #include "../../ui/sound.c"
+#define put32 store_put32                         /* store.c and another unit both have put32/get32: keep them apart in the unity build */
+#define get32 store_get32
+#include "../../proto/store.c"
+#undef put32
+#undef get32
 /* the chat interface (docs/UI.md "Client-Oberfläche"): after ui/screen.c, as in bench/amiga/gui_demo_unity.c */
 #include "../../ui/font8.c"
 #include "../../ui/ftext.c"
