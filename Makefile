@@ -509,5 +509,20 @@ amiga-gui: build/amiga/gui_demo
 run-gui: build/amiga/gui_demo
 	tools/run-fsuae.sh $< 150
 
+# the phone's history bootstrap offline (docs/SIGNAL.md 7): tests/vectors/histsync_bootstrap.bin as DH0:histsync.bin through
+# inflate + parser + SYS:tachyon.history + chat list, with the decryption timed on the same buffer; SYS:result.txt has the times
+build/amiga/histsync_demo.s: bench/amiga/histsync_demo_unity.c bench/amiga/histsync_demo.c proto/inflate.c proto/inflate.h proto/histsync.c proto/histsync.h proto/histfile.c proto/histfile.h ui/screen.c ui/gui.c ui/gui.h ui/font8.c ui/ftext.c crypto/ref/sha256.c crypto/ref/aes.c
+	@mkdir -p build/amiga
+	$(VC) $(VCFLAGS) bench/amiga/histsync_demo_unity.c -o=$@
+
+build/amiga/histsync_demo: bench/amiga/startup_histsync.s build/amiga/histsync_demo.s crypto/m68k/sha256.s crypto/m68k/aes.s
+	$(VASM) $(VASMFLAGS) -o $@ $<
+
+.PHONY: amiga-histsync run-histsync
+amiga-histsync: build/amiga/histsync_demo
+
+run-histsync: build/amiga/histsync_demo
+	EXTRA_FILES=tests/vectors/histsync_bootstrap.bin:histsync.bin tools/run-fsuae.sh $< 300
+
 clean:
 	rm -rf build

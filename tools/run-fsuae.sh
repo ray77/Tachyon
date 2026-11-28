@@ -19,6 +19,8 @@ DH0="$WORK/dh0"
 rm -rf "$WORK"; mkdir -p "$DH0/S"
 cp "$EXE" "$DH0/test"
 printf 'test\nendcli\n' > "$DH0/S/Startup-Sequence"
+# EXTRA_FILES="src:name src2:name2": data files the program reads from DH0: (run-histsync: the packed bootstrap)
+for spec in ${EXTRA_FILES:-}; do cp "${spec%%:*}" "$DH0/${spec#*:}"; done
 # SIGPIPE ignored, inherited by fs-uae across exec: three live runs ended with fs-uae killed hard on a transmit right
 # after a long inbound stall (log cut mid-line, no crash report) - the pattern of slirp writing to a host socket the
 # server had already closed; ignored, send() returns EPIPE and the emulator lives on
