@@ -2,23 +2,40 @@
 
 # Tachyon – Native WhatsApp für den Amiga 500
 
-## Stand (2026-11-27 abends)
+## Stand (2026-11-28 abends)
 
-Der emulierte A500 (FS-UAE, zyklengenau, 68000 bei 7,09 MHz, 2 MiB Fast) ist **als verknüpftes Gerät bei WhatsApp angemeldet und loggt sich mit gespeicherten Zugangsdaten ein** – mit eigenem Stack von TCP aufwärts, ohne Gateway, ohne Fremdrechenleistung. Das Telefon führt ihn als „Firefox (Amiga 500)“. Alles in `docs/` ist gemessen, nichts geschätzt.
+Der emulierte A500 (FS-UAE, zyklengenau, 68000 bei 7,09 MHz, 2 MiB Fast) **chattet mit WhatsApp**: als verknüpftes Gerät angemeldet, Login mit gespeicherten Zugangsdaten in ≈ 48 s, Texte in beide Richtungen Ende zu Ende verschlüsselt, eigene Chat-Oberfläche mit Verlauf auf Platte, Benachrichtigungston und Emojis – mit eigenem Stack von TCP aufwärts, ohne Gateway, ohne Fremdrechenleistung. Das Telefon führt ihn als „Firefox (Amiga 500)“. 30 Live-Läufe am 2026-11-28, der letzte 10 Minuten am Stück ohne Hänger. Alles in `docs/` ist gemessen, nichts geschätzt.
+
+### Screenshots
+
+Host-Renderer (`make gui-png`), pixelgleich mit dem A500-Schirm (640 × 256, 16 Farben, hier mit doppelter Zeilenhöhe):
+
+| Chat mit Verlauf | Hilfe (F1) |
+|---|---|
+| ![Chat mit Verlauf](docs/img/gui-history.png) | ![Hilfe](docs/img/gui-help.png) |
+
+| Chat mit Ungelesen-Pillen | Emojis (16 × 8 Pixel, 16 Farben) |
+|---|---|
+| ![Chat](docs/img/gui-idle.png) | ![Emojis](docs/img/gui-emoji.png) |
+
+Dasselbe Programm in FS-UAE unter Kickstart 1.3 (Offline-Demo `make run-gui`):
+
+![Tachyon in FS-UAE](docs/img/fsuae-gui.png)
+
 
 | Was | Stand | Belege |
 |---|---|---|
 | Kryptografie auf dem 68000 (Phase 2) | X25519-Leiter **7,71 s**, Schlüsselpaar (Comb) 3,1 s, XEdDSA-Prüfung 9,4 s, Signatur 7,8 s, RSA-2048-Verifikation 7,7 s, SHA-256 9,9 KB/s, AES-256-GCM 5,6 KB/s CPU / **11 KB/s mit Blitter+Copper** – alles asm, bitidentisch zu den C-Referenzen, RFC-/Go-/libsignal-Vektoren | BENCHMARKS.md 1–13, 20, CUSTOM-CHIPS.md, X25519-PLAN.md |
 | Netzwerk (Phase 3) | DNS, TCP (TheWire13 `bsdsocket.library` unter Kickstart 1.3, A2065 auf slirp), **TLS 1.3** mit Pin-Menge, Zertifikatscache und RSA-PSS, WebSocket | NETWORK.md, PROTOCOL.md 7, BENCHMARKS.md 14–18 |
 | WhatsApp-Verbindung (Phase 4) | Noise XX bitgenau zu whatsmeow, binäres XML/Protobuf, **QR-Pairing vom Bildschirm**, Identität, persistente Zugangsdaten, Login, Prekey-Upload, `<active/>`, Bestätigungen, zlib-Frames | PROTOCOL.md 6, 11; UI.md; BENCHMARKS.md 19–23 |
-| Nachrichten (Phase 5) | **Signal-Sessions** (X3DH beide Rollen, Double Ratchet) bitgenau zu libsignal, `<message>`/`<enc>` senden und entschlüsseln, Quittungen wie whatsmeow, Sitzungsdatensatz mit SHA-256; Interim-Chat auf Host und A500 (Konsole); Gruppen und Medien noch nicht | SIGNAL.md; `make signal-test`, `make pair-sim` (Szenario E) |
-| **Programmstart → eingeloggt** | **47 s** (mittags noch 122 s): vor dem Connect wird nichts mehr gerechnet, die Verbindung selbst dauert 43 s (TLS 20 s, Noise 20 s) – drei X25519-Leitern mit frischem Server-Ephemeral, RSA-PSS, HKDF/GCM | BENCHMARKS.md 21–23 |
+| Nachrichten (Phase 5) | **Signal-Sessions** (X3DH beide Rollen, Double Ratchet) bitgenau zu libsignal, `<message>`/`<enc>` senden und entschlüsseln, Quittungen wie whatsmeow, Sitzungsdatensatz mit SHA-256; Empfang in gleicher Richtung **0,4 s**, nach Richtungswechsel 11–13 s (eine X25519-Leiter, die Sendehälfte des Ratchet-Schritts wird im Leerlauf nachgeholt); eigene Telefon-Nachrichten (DeviceSentMessage) landen im Zielchat; Medien als Platzhalter (`<BILD>`, `<SPRACHNACHRICHT>` …); Prekey-Nachschub im Leerlauf; Gruppen und Medien noch nicht | SIGNAL.md; `make signal-test`, `make pair-sim` (Szenario E) |
+| **Programmstart → eingeloggt** | **≈ 48 s** (am ersten Tag noch 122 s): vor dem Connect wird nichts mehr gerechnet, die Verbindung selbst dauert 43 s (TLS 20 s, Noise 20 s) – drei X25519-Leitern mit frischem Server-Ephemeral, RSA-PSS, HKDF/GCM; der Verlauf von Platte steht schon vorher (60–100 ms) | BENCHMARKS.md 21–27 |
 | Serverlimits | TLS-Flight 60 s, WebSocket-Leerlauf 10 s, per Pong-Herzschlag beliebig verlängerbar; keine TLS-Tickets vom Server | PROTOCOL.md 8 |
-| Speicher | Stack + Client brauchen 2 MiB Fast; die großen Puffer der Probe (Empfang, Sitzungen: ≈ 140 KB) liegen im Chip-RAM, das BSS im Fast-RAM ist 221 KB; 1 MiB bleibt die Benchmark-Maschine | NETWORK.md 6, SIGNAL.md 2.5 |
-| Verlauf und lokaler Speicher (Phase 6) | **Eigener Verlauf auf Platte** (`proto/store.c`: Chatsätze mit Nummer/LID/Name + Append-Log, Flush 0,2 s, Laden der letzten Zeilen von 12 Chats 0,4 s auf dem A500, „Alle Chats löschen, Namen bleiben“), Einbindung ins Glue durch die Integrations-Session. Der History-Bootstrap des Telefons wurde gebaut, offline gemessen (58 s für 144 KB) und **auf Nutzerentscheidung wieder entfernt** | STORE.md, SIGNAL.md 7; `make store-test`, `make run-store` |
+| Speicher | Stack + Client brauchen 2 MiB Fast, davon bleiben im Betrieb **≈ 20 KB** frei (Binary 456 KB); die großen Puffer (Empfang, Sitzungen: ≈ 140 KB) liegen im Chip-RAM; 1 MiB bleibt die Benchmark-Maschine | NETWORK.md 6, SIGNAL.md 2.5 |
+| Oberfläche, Verlauf, Ton (Phase 6) | **Chat-GUI live seit Lauf 15** (`ui/gui.c`: 640 × 256, 16 Farben, Sprechblasen, Ungelesen-Pillen, Maus und Tastatur, fadender Cursor, Logo), **eigener Verlauf auf Platte** (`proto/store.c`: Chatsätze mit Nummer/LID/Name + Append-Log, Laden < 0,1 s, „Alle Chats löschen, Namen bleiben“), **Benachrichtigungston** über `audio.device` (8SVX, Kickstart 1.3), **Emojis** als 16 × 8-Glyphen in 16 Farben (CC0-Set, ≈ 60 Zeichen, unbekannte als Platzhalter). Der History-Bootstrap des Telefons wurde gebaut, offline gemessen (58 s für 144 KB) und **auf Nutzerentscheidung wieder entfernt** | UI.md, STORE.md, SIGNAL.md 7; `make gui-test`, `make run-gui`, `make store-test` |
 | Offline-Tests | 25 Host-Testprogramme (ASan/UBSan), Pairing-/Chat-Simulator (361 Prüfungen, libsignal entschlüsselt unsere Nachricht, 170-KB-Offline-Stapel mit 40-KB- und 200-KB-Frame nachgestellt), alle Vektoren unter vamos und FS-UAE; Live-Versuche nach der Taktregel in PROTOCOL.md 11 | `make host-test`, `make pair-sim`, `make vamos` |
 
-Erreicht (SIGNAL.md 6, Versuch 4, 2026-11-27 22:2x): **der erste Text vom emulierten A500 ist auf dem Telefon angekommen** – Login 60,4 s nach Programmstart, X3DH 64,2 s, `<message>` bei 128,8 s, Server-Ack bei 129,3 s, Text im Selbst-Chat des Telefons bestätigt. Versuch 8 (2026-11-28): 22 Minuten online, Offline-Stapel samt 166-KB-History-Frame verarbeitet, eine Offline-Nachricht entschlüsselt, vier in der A500-GUI getippte Zeilen auf dem Telefon angekommen (blaue Haken). Versuch 14 (2026-11-28, 15:0x): **zwölf Nachrichten vom Telefon und einem Kontakt auf dem A500 entschlüsselt und angezeigt** (erste Nachricht 26,6 s Ratchet-Schritt, weitere 0,4 s, X3DH als Responder 70 s) – Text in beide Richtungen, Ende zu Ende. Noch nicht: Gruppen (Sender Keys), Medien, der erste Live-Lauf mit der eingebauten Chat-Oberfläche (Phase 6: `ui/gui.c` steckt seit dem 2026-11-28 in der Probe, offline geprüft), echte Hardware (FS-UAE ist zyklengenau, eine Bestätigung auf dem A500 steht aus).
+Erreicht (SIGNAL.md 6, Versuch 4, 2026-11-27 22:2x): **der erste Text vom emulierten A500 ist auf dem Telefon angekommen** – Login 60,4 s nach Programmstart, X3DH 64,2 s, `<message>` bei 128,8 s, Server-Ack bei 129,3 s, Text im Selbst-Chat des Telefons bestätigt. Versuch 8 (2026-11-28): 22 Minuten online, Offline-Stapel samt 166-KB-History-Frame verarbeitet, eine Offline-Nachricht entschlüsselt, vier in der A500-GUI getippte Zeilen auf dem Telefon angekommen (blaue Haken). Versuch 14 (2026-11-28, 15:0x): **zwölf Nachrichten vom Telefon und einem Kontakt auf dem A500 entschlüsselt und angezeigt** (erste Nachricht 26,6 s Ratchet-Schritt, weitere 0,4 s, X3DH als Responder 70 s) – Text in beide Richtungen, Ende zu Ende. Läufe 15–30 (2026-11-28, 15:1x–20:4x): **Chat in der eingebauten Oberfläche** – Nachrichten vom Telefon erscheinen 0,4 s nach Empfang als Sprechblase (mit Ton), getippte Zeilen gehen mit Server-Ack in 0,5–4 s raus, der Verlauf kommt in 0,1 s von Platte, Emojis werden gezeichnet, der eigene Verlauf überlebt Neustarts. Lauf 30: 10 Minuten am Stück, 8 gesendet, 12 empfangen, 12 Töne, 20 KB Fast frei; die Einfrierer der Läufe 28/29 (Leerlaufschleife ohne Arbeit bei vollem Prekey-Satz) sind behoben. Noch nicht: Gruppen (Sender Keys), Medien, Wiederverbindung nach Abbruch, echte Hardware (FS-UAE ist zyklengenau, eine Bestätigung auf dem A500 steht aus).
 
 ## Ziel und verbindliche Hardware
 
@@ -168,11 +185,11 @@ Budgets sind ungemessene Ziele. Tatsächlichen OS- und Stackverbrauch, Fragmenti
 
 Native Intuition/graphics.library, bevorzugt 640×256 PAL in vier Farben. Kontaktliste, Chatfenster, Texteingabe, Senden, Status, ungelesene Nachrichten, scrollbarer Verlauf. Netzwerk und Kryptografie dürfen die GUI nicht dauerhaft blockieren.
 
-- **Client-Oberfläche vorhanden (`ui/gui.c`, docs/UI.md „Client-Oberfläche“):** 640×256 in 16 Farben, Chatliste mit Ungelesen-Pillen, Sprechblasen mit Zeitstempel und Lesehaken, zweizeilige Eingabe mit Umlauten, Hilfe; Nachrichtenspeicher 48 KiB, eigener Textrenderer direkt in die Bitplanes, nur geänderte Bereiche werden gezeichnet; Host-Renderer und Test (`make gui-test`), Amiga-Demo (`make run-gui`). Seit dem 2026-11-28 in die A500-Probe eingebaut (`make run-chat`): Verbindungszustand, Selbst-Chat und Partner, gesendete und empfangene Texte mit Server-Ack/Quittungen, Uhr nach der Serverzeit, Eingabe über die Amiga-Tastatur an den gewählten Chat (docs/UI.md „Einbindung in die Probe“); offline geprüft, der erste Live-Lauf mit GUI steht aus.
+- **Client-Oberfläche (`ui/gui.c`, docs/UI.md), seit Lauf 15 live:** 640×256 in 16 Farben, Chatliste mit Ungelesen-Pillen (Name, sonst Nummer), abgerundete Sprechblasen mit Spitze, Zeitstempel und Lesehaken, zweizeilige Eingabe mit Umlauten und fadendem Cursor (Palettenanimation, keine Bitplane-Schreibzugriffe), Maus und Cursortasten (RAWKEY, weil Kickstart 1.3 VANILLAKEY die Pfeile schluckt), Hilfe mit „Alle Chats löschen (Namen bleiben)“; Nachrichtenspeicher 48 KiB, eigener Textrenderer direkt in die Bitplanes, nur geänderte Bereiche werden gezeichnet; Host-Renderer und Test (`make gui-test`, `make gui-png`), Amiga-Demo (`make run-gui`). In der A500-Probe (`make run-chat`): Verbindungszustand, Selbst-Chat und Partner, gesendete und empfangene Texte mit Server-Ack/Quittungen, Uhr nach der Serverzeit, Verlauf von Platte, Ton bei Empfang, 40-ms-Empfangsscheiben, solange die Eingabe den Fokus hat.
 
-Version 1.0: direkte Verbindung, QR-Pairing als verknüpftes Gerät, persistente Identität, Wiederverbindung, Text senden/empfangen, E2EE, Kontakte, Gruppen, lokale Historie und Lesebestätigungen.
+Version 1.0: ✅ direkte Verbindung, ✅ QR-Pairing als verknüpftes Gerät, ✅ persistente Identität, ⬜ Wiederverbindung, ✅ Text senden/empfangen, ✅ E2EE, ✅ Kontakte (Namen aus Pushname/Adressbuch), ⬜ Gruppen, ✅ lokale Historie, ✅ Lesebestätigungen.
 
-Später: Emoji-Bitmaps, Bilder in 32 Farben/HAM6 (ggf. eigener Bildschirm), IFF/ILBM, Benachrichtigungstöne und Sprachnachrichten über Paula. Keine Priorität für Telefonie, Video oder vollständige historische Mediensynchronisation.
+Später: ✅ Emoji-Bitmaps (16 × 8, 16 Farben), ✅ Benachrichtigungston über Paula (`audio.device`), ⬜ Bilder in 32 Farben/HAM6 (ggf. eigener Bildschirm), IFF/ILBM, Sprachnachrichten. Keine Priorität für Telefonie, Video oder vollständige historische Mediensynchronisation.
 
 ## Entwicklungsumgebung
 
@@ -201,7 +218,7 @@ Zusätzlich Taktzyklen, Chip-/Fast-RAM-Spitzen, Stack, Blitter-Auslastung, Kopie
 3. **Netzwerk:** TCP/IP, DNS, TLS, Zertifikatsprüfung, WebSocket, Speicher- und Laufzeitmessung. ✅ (NETWORK.md)
 4. **WhatsApp-Verbindung:** binäres Protokoll, Noise, QR-Pairing, Identität, persistente Sitzung, Wiederverbindung. ✅ Pairing und Login laufen (PROTOCOL.md 11); Wiederverbindung im Fehlerfall ist noch Sache des Clients.
 5. **E2EE:** Signal-Sitzungen, Schlüsselverwaltung, Double Ratchet, erste echte gesendete und empfangene Textnachricht. ✅ gesendet (Versuch 4/8), empfangen und angezeigt (Versuch 14, SIGNAL.md 6)
-6. **GUI:** Intuition, Kontakte, Chats, Gruppen, Verlauf, Benachrichtigungen.
+6. **GUI:** Intuition, Kontakte, Chats, Gruppen, Verlauf, Benachrichtigungen. ✅ bis auf Gruppen (UI.md, STORE.md; Läufe 15–30)
 7. **Optimierung:** Speicher, Handshake-Laufzeit, CPU-Auslastung, Backend-Auswahl, Dauerbetrieb, Absturzsicherheit und Schlüsselablage.
 
 ## Risiken und offene Fragen
@@ -216,7 +233,7 @@ Zusätzlich Taktzyklen, Chip-/Fast-RAM-Spitzen, Stack, Blitter-Auslastung, Kopie
 - ~~1,5 MiB RAM könnten für Synchronisation oder TLS nicht genügen.~~ Gemessen (NETWORK.md 6): TLS/Noise/Pairing laufen mit 1 MiB Fast, aber mit 872 Bytes Reserve; der Client setzt 2 MiB Fast voraus. Große Servernachrichten (170 KB Offline-Stapel) werden verworfen statt geladen; Streaming-Verarbeitung ist Sache der Signal-Schicht.
 - ~~Netzwerkstack und Kickstart 1.3 sind noch nicht auf Kompatibilität geprüft.~~ TheWire13 läuft unter 1.3 mit eigener `utility.library` und dem SANA-II-Wrapper `a2065fix.device` (NETWORK.md); AmiTCP/Roadshow nicht geprüft.
 - Sichere Entropie (docs/RNG.md: Pool + HMAC_DRBG, Seed-Datei), Uhrzeit (Host-Zeit, später NTP) und Schlüsselablage (Dateien auf `SYS:`, später `ENVARC:`; private Ephemeral-Schlüssel des nächsten Starts liegen neben der Identität) sind gelöst genug für die Probe, nicht für den Client; Speicherisolation gibt es auf dem 68000 nicht.
-- Erfolgreiche Kryptografie-Benchmarks garantieren keinen funktionierenden WhatsApp-Client – aber der Login läuft; offen sind Signal-Sessions und GUI.
+- Erfolgreiche Kryptografie-Benchmarks garantieren keinen funktionierenden WhatsApp-Client – aber Login, Signal-Sessions und GUI laufen; offen sind Gruppen, Medien, Wiederverbindung und die Fast-RAM-Reserve (≈ 20 KB).
 - Echte Hardware: alle Zahlen stammen aus FS-UAE (zyklengenau); die Bestätigung auf einem A500 steht aus, besonders für Blitter-/Copper-Timing.
 
 ## Konkreter Arbeitsauftrag an Claude
@@ -232,4 +249,4 @@ Erfolgreiche und gescheiterte Ansätze, Messkonfigurationen und Testresultate do
 
 **Erster Meilenstein:** korrekte und ausreichend schnelle lokale kryptografische Verbindung auf dem originalen A500 mit 1 MiB Fast-RAM zusätzlich. ✅ Erreicht am 2026-11-27 (emuliert): Handshake angenommen, Pairing, Login in 43 s; für den Client sind es 2 MiB Fast.
 
-**Endgültiger Meilenstein:** echte WhatsApp-Textnachrichten direkt senden und empfangen, ohne Gateway oder externe Rechenunterstützung.
+**Endgültiger Meilenstein:** echte WhatsApp-Textnachrichten direkt senden und empfangen, ohne Gateway oder externe Rechenunterstützung. ✅ Erreicht am 2026-11-28 (emuliert): Text in beide Richtungen in der eigenen Oberfläche, Lauf 30 zehn Minuten stabil; offen bleibt die Bestätigung auf echter Hardware.
