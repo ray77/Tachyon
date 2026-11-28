@@ -97,11 +97,13 @@ Nachrichten hat Zeit 0 und geht zuerst). 8 Nachrichten je Chat im Fenster, der T
 einer UTF-8-Grenze gekürzt. Speicherbedarf des Moduls ≈ 11,3 KB (Chats 5,2 KB, Schreibpuffer 2 KB, Dateibild 4,4 KB) plus
 der Ladepuffer des Aufrufers (16 KB in der Demo), nur beim Start.
 
-**Historie löschen** (`store_wipe`, Hilfe-Button der GUI): beide Dateien werden über `io.replace` geleert – erst das Log
-(0 Byte), dann die Chatdatei als leeres gültiges Bild (Kopf mit 0 Sätzen, Loglänge 0, Prüfsumme) –, der Speicher auf 0 Chats
-gesetzt, der nächste `store_add` beginnt bei Offset 0. Ein Absturz zwischen den beiden Schritten hinterlässt Chatsätze mit
-Verweisen hinter dem (leeren) Logende, die `store_open` verwirft. Keine eigene `delete`-Operation in der `store_io` nötig.
-Sitzungs-, Zugangs-, Prekey- und Cache-Dateien kennt der Store nicht und lässt sie unberührt.
+**Alle Chats löschen, Namen bleiben** (`store_wipe`, Hilfe-Button der GUI): das Log wird über `io.replace` geleert (0 Byte);
+Chatsätze **mit Namen** bleiben als „nur Name“-Einträge (Nummer, LID, Name und Quelle, Gruppen-Flag; Fenster, letzte Zeit und
+ungelesen auf 0, Flag `STORE_FLAG_NAMEONLY`, Abfrage `store_chat_nameonly(s, i)`), Sätze ohne Namen entfallen; dann wird die
+Chatdatei geschrieben. Die GUI listet „nur Name“-Einträge nicht; `store_load_tail` liefert für sie nichts. Kommt die nächste
+Nachricht des Kontakts, löscht `store_chat_get` das Flag – der Chat lebt wieder, der Name steht sofort. Ein Absturz zwischen
+den beiden Schritten hinterlässt höchstens Verweise hinter dem (leeren) Logende, die `store_open` verwirft. Keine eigene
+`delete`-Operation in der `store_io` nötig. Sitzungs-, Zugangs-, Prekey- und Cache-Dateien kennt der Store nicht.
 
 ## 4. Einbindung (geplant; das Glue `bench/wa_probe_amiga.c` gehört der Integrations-Session)
 

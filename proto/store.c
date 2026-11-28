@@ -122,6 +122,7 @@ int store_chat_get(store *s, const char *user, const char *lid, int is_group)
     if (!(user && user[0]) && !(lid && lid[0])) return STORE_ERR_ARG;
     if (c >= 0) {
         store_chat *ch = &s->chat[c];
+        if (ch->flags & STORE_FLAG_NAMEONLY) { ch->flags &= (uint8_t)~STORE_FLAG_NAMEONLY; s->dirty = 1; }   /* the chat lives again, name kept */
         if (user && user[0] && !ch->user[0]) { st_cpy(ch->user, user, STORE_USER_MAX); s->dirty = 1; }
         if (lid && lid[0] && !ch->lid[0]) { st_cpy(ch->lid, lid, STORE_USER_MAX); s->dirty = 1; }
         return c;
@@ -222,15 +223,28 @@ int store_flush(store *s)
 
 int store_wipe(store *s)
 {
-    const store_io *io = s->io; int r1, r2; uint32_t n;
+    const store_io *io = s->io; int r1, r2; uint32_t n, i;
     /* the log first: a crash after it leaves chat records whose references point past the (empty) log - store_open drops
      * those; the other order could leave a fresh chats file beside an old log, which would be harmless too but wastes it */
     r1 = io->replace(io->ctx, STORE_FILE_MSGS, s->img, 0);
-    st_zero(s->chat, sizeof s->chat);
-    s->n = 0; s->buf_len = 0; s->log_len = 0; s->dirty = 0; s->log_truncated = 0;
-    n = image(s);                                                               /* header with 0 chats, log length 0, checksum */
+    s->n = 0;
+    for (i = 0; i < STORE_CHATS_MAX; i++) {
+        store_chat *c = &s->chat[i];
+        if (!c->used) continue;
+        if (!c->name[0]) { st_zero(c, sizeof *c); continue; }           /* nothing worth keeping without a name */
+        c->n_tail = 0; c->last_ts = 0; c->unread = 0;
+        st_zero(c->tail, sizeof c->tail);
+        c->flags = (uint8_t)((c->flags & STORE_FLAG_GROUP) | STORE_FLAG_NAMEONLY);
+        s->n++;
+    }
+    s->buf_len = 0; s->log_len = 0; s->dirty = 0; s->log_truncated = 0;
+    n = image(s);                                                               /* the name-only records, log length 0, checksum */
     r2 = io->replace(io->ctx, STORE_FILE_CHATS, s->img, n);
     return (r1 == 0 && r2 == 0) ? STORE_OK : STORE_ERR_IO;
+}
+int store_chat_nameonly(const store *s, int c)
+{
+    return c >= 0 && c < STORE_CHATS_MAX && s->chat[c].used && (s->chat[c].flags & STORE_FLAG_NAMEONLY) != 0;
 }
 
 /* ---- loading the tails ------------------------------------------------------------------------------------- */
@@ -260,7 +274,7 @@ int store_load_tail(store *s, uint8_t *scratch, uint32_t scratch_len, store_msg_
     } else ws = file_len;
     for (i = 0; i < STORE_CHATS_MAX; i++) {
         store_chat *c = &s->chat[i];
-        if (!c->used) continue;
+        if (!c->used || (c->flags & STORE_FLAG_NAMEONLY)) continue;
         for (k = 0; k < c->n_tail; k++) {
             const store_ref *r = &c->tail[k]; int d;
             if (r->off >= file_len) { s->bad_refs++; continue; }

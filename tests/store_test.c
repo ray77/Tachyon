@@ -218,20 +218,28 @@ int main(int argc, char **argv)
     r = store_open(&S, &io);
     check(r == 0 && S.log_len == 30 && store_chat_get(&S, "4917612345678", "", 0) == 0, "F12 chats file gone, log kept: fresh chats, appends continue behind the old log");
 
-    /* H. "Historie löschen": both files emptied, store reset, usable again */
-    store_chat_name(&S, 0, "Anna", STORE_NAME_PUSH); store_add(&S, 0, 0, 5, STORE_ST_READ, 0, 0, "vorher", 6, &ref0); store_flush(&S);
+    /* H. "Alle Chats löschen, Namen bleiben": log emptied, named chats stay name-only, revived by the next message */
+    store_chat_name(&S, 0, "Anna", STORE_NAME_CONTACT); store_add(&S, 0, 0, 5, STORE_ST_READ, 0, 0, "vorher", 6, &ref0);
+    c1 = store_chat_get(&S, "4915112345678", "77777777777777", 0); store_add(&S, c1, 1, 6, STORE_ST_SENT, 0, 0, "ohne Namen", 10, &ref1);
+    c2 = store_chat_get(&S, "120363012345678901", "", 1); store_chat_name(&S, c2, "Stammtisch", STORE_NAME_SYNC); store_add(&S, c2, 0, 7, STORE_ST_READ, 0, 0, "Gruppe", 6, 0);
+    store_chat_unread(&S, 0, 2); store_flush(&S);
     replaces = 0;
     check(store_wipe(&S) == STORE_OK && replaces == 2, "H1 wipe: two atomic replaces (log, then chats)");
-    check(S.n == 0 && S.log_len == 0 && S.buf_len == 0 && !store_dirty(&S) && store_chat_find(&S, "4917612345678", "") < 0, "H2 store reset in memory");
-    check(io_size(0, STORE_FILE_MSGS) == 0 && io_size(0, STORE_FILE_CHATS) == STORE_HDR_SIZE + 4, "H3 log empty, chats file an empty valid image");
+    check(S.n == 2 && S.log_len == 0 && S.buf_len == 0 && !store_dirty(&S), "H2 two named chats remain, log and buffer empty");
+    check(store_chat_nameonly(&S, 0) && !strcmp(S.chat[0].name, "Anna") && S.chat[0].name_src == STORE_NAME_CONTACT && !strcmp(S.chat[0].user, "4917612345678") && S.chat[0].n_tail == 0 && S.chat[0].unread == 0 && S.chat[0].last_ts == 0, "H3 chat 0: name, source and address kept, nothing else");
+    check(!S.chat[c1].used && store_chat_find(&S, "4915112345678", "") < 0, "H4 the chat without a name is gone");
+    check(store_chat_nameonly(&S, c2) && (S.chat[c2].flags & STORE_FLAG_GROUP) && !strcmp(S.chat[c2].name, "Stammtisch"), "H5 the group keeps name and group flag");
+    check(io_size(0, STORE_FILE_MSGS) == 0 && io_size(0, STORE_FILE_CHATS) == STORE_HDR_SIZE + 2 * STORE_REC_SIZE + 4, "H6 log empty, chats file holds the two name-only records");
     r = store_open(&T, &io);
-    check(r == 0 && T.n == 0 && T.log_len == 0 && !T.log_truncated, "H4 reopen: a valid empty store");
-    ng = 0; check(store_load_tail(&T, scratch, sizeof scratch, sink, 0) == 0 && ng == 0, "H5 nothing to load");
+    check(r == 2 && T.log_len == 0 && !T.log_truncated && store_chat_nameonly(&T, 0) && store_chat_nameonly(&T, 1), "H7 reopen: two name-only chats");
+    ng = 0; check(store_load_tail(&T, scratch, sizeof scratch, sink, 0) == 0 && ng == 0, "H8 nothing to load for name-only chats");
     c0 = store_chat_get(&T, "4917612345678", "", 0);
-    check(c0 == 0 && store_add(&T, c0, 1, 6, STORE_ST_PENDING, 0, 0, "nachher", 7, &ref1) == 0 && ref1 == 0 && store_flush(&T) == 0, "H6 adding after the wipe starts the log at offset 0");
+    check(c0 == 0 && !store_chat_nameonly(&T, 0) && !strcmp(T.chat[0].name, "Anna") && store_dirty(&T), "H9 the next message revives the chat with its name");
+    check(store_add(&T, c0, 1, 8, STORE_ST_PENDING, 0, 0, "nachher", 7, &ref1) == 0 && ref1 == 0 && store_flush(&T) == 0, "H10 the log starts again at offset 0");
     r = store_open(&S, &io); ng = 0; n = store_load_tail(&S, scratch, sizeof scratch, sink, 0);
-    check(r == 1 && n == 1 && find_got(0, "nachher") >= 0 && find_got(0, "vorher") < 0, "H7 only the new message is back");
-    check(store_wipe(&S) == STORE_OK && store_wipe(&S) == STORE_OK && io_size(0, STORE_FILE_MSGS) == 0, "H8 wiping twice is fine");
+    check(r == 2 && n == 1 && find_got(0, "nachher") >= 0 && find_got(0, "vorher") < 0 && store_chat_nameonly(&S, 1) && !store_chat_nameonly(&S, 0), "H11 only the new message is back, the group still name-only");
+    check(store_chat_get(&S, "4999000000001", "", 0) >= 0, "H12 a new chat finds a slot");
+    check(store_wipe(&S) == STORE_OK && store_wipe(&S) == STORE_OK && io_size(0, STORE_FILE_MSGS) == 0 && S.n == 2, "H13 wiping twice keeps the two named chats, drops the nameless new one");
 
     /* G. sizes */
     check(STORE_REC_SIZE == 138 && STORE_IMG_MAX == 4432, "G1 record 138 bytes, image 4432");

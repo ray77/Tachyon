@@ -47,6 +47,7 @@
 
 #define STORE_FLAG_GROUP    1
 #define STORE_FLAG_ARCHIVED 2
+#define STORE_FLAG_NAMEONLY 4                     /* after store_wipe: only the addresses and the name are kept, no chat (not listed) */
 
 #define STORE_OK          0
 #define STORE_ERR_IO     -1
@@ -104,9 +105,12 @@ int  store_add(store *s, int c, int from_me, uint32_t ts, int status, int source
 int  store_set_status(store *s, int c, uint32_t ref, int status); /* 1 when the message is still in the tail */
 int  store_flush(store *s);                                        /* appends, then the chats file if dirty; 0 ok */
 int  store_dirty(const store *s);                                  /* something waits for a flush */
-/* "Historie löschen": both files emptied through io.replace (the log first, then an empty valid chats image), the
- * store reset to 0 chats; appends start again at offset 0. STORE_OK / STORE_ERR_IO (the store is reset either way). */
+/* "Alle Chats löschen, Namen bleiben": the log is emptied (io.replace, 0 bytes), chat records with a name stay as name-only
+ * entries (addresses, name and its source, group flag; no tail, last time and unread 0, STORE_FLAG_NAMEONLY), records without
+ * a name go; then the chats image is written. store_chat_get revives a name-only chat on its next message (flag cleared, the
+ * name is there at once); store_load_tail skips them. STORE_OK / STORE_ERR_IO (memory is reset either way). */
 int  store_wipe(store *s);
+int  store_chat_nameonly(const store *s, int c);                   /* 1: a wiped chat that only keeps its name (not for the list) */
 /* the tail messages of every chat, oldest first per chat, in chat index order; scratch holds the log's last bytes
  * (one read; 16-32 KB covers the recent ones), older references cost one read each. Call before adding messages. */
 typedef int (*store_msg_cb)(void *ctx, int chat, uint32_t ref, int from_me, uint32_t ts, int status, int source, int kind, const char *text, uint32_t len);
