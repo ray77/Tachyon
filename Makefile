@@ -533,5 +533,19 @@ amiga-histsync: build/amiga/histsync_demo
 run-histsync: build/amiga/histsync_demo
 	EXTRA_FILES=tests/vectors/histsync_bootstrap.bin:histsync.bin tools/run-fsuae.sh $< 300
 
+# the local store on the A500 (docs/STORE.md): three starts against SYS:tachyon.chats/.msgs, times of flush and load
+build/amiga/store_demo.s: bench/amiga/store_demo_unity.c bench/amiga/store_demo.c proto/store.c proto/store.h ui/screen.c ui/gui.c ui/gui.h ui/font8.c ui/ftext.c
+	@mkdir -p build/amiga
+	$(VC) $(VCFLAGS) bench/amiga/store_demo_unity.c -o=$@
+
+build/amiga/store_demo: bench/amiga/startup_store.s build/amiga/store_demo.s
+	$(VASM) $(VASMFLAGS) -o $@ $<
+
+.PHONY: amiga-store run-store
+amiga-store: build/amiga/store_demo
+
+run-store: build/amiga/store_demo
+	tools/run-fsuae.sh $< 120
+
 clean:
 	rm -rf build
