@@ -289,9 +289,11 @@ static int chat_for(const char *user, int lid, const char *pushname)
     else if (!lid && chat_lidkey[c]) { gui_set_chat_name(c, user); chat_lidkey[c] = 0; }   /* the number became known: it replaces "Kontakt" */
     return c;
 }
-/* ---- the local history (docs/SIGNAL.md 7.3): SYS:tachyon.history holds what the phone's bootstrap delivered (proto/histfile.h);
- * loaded at every start into the chat list, written when a bootstrap has been parsed (on_history). Its chats are keyed like
- * chat_for's: the phone number form (the parser puts pnJID first), so live texts land in the same chat. */
+/* ---- the phone's history bootstrap (docs/SIGNAL.md 7), OFF in the default build: decided against on 2026-11-28 (the user
+ * keeps the device's own history instead, docs/STORE.md); the code stays behind WA_HISTSYNC (make HISTSYNC=1). Without it the
+ * core takes its old path for a long message: acknowledge, receipt, drop. SYS:tachyon.history holds what a bootstrap delivered
+ * (proto/histfile.h), loaded at start into the chat list, written from on_history; chats keyed like chat_for's (number form). */
+#ifdef WA_HISTSYNC
 #define HISTORY_FILE "SYS:tachyon.history"
 #define HISTORY_TMP  "SYS:tachyon.history.tmp"
 #define HISTORY_BUF  (HF_ALL_MAX + 4096)                                 /* a file grown by appended records loads its first 35 KB */
@@ -387,6 +389,8 @@ static void on_history(void *ctx, const struct hs_result *r, uint32_t sync_type,
            n ? "SYS:tachyon.history written:" : "not written,", n, hist_write_ms, r->n_chats, fed, (uint32_t)gui_chat_count(), now_ms() - t0);
     log_line(0, l);
 }
+
+#endif /* WA_HISTSYNC */
 
 static void remember_sent(const char *msg_id, ULONG gui_id) { scpy(sent[sent_next & 7].msg_id, msg_id, sizeof sent[0].msg_id); sent[sent_next & 7].gui_id = gui_id; sent_next++; }
 static ULONG lookup_sent(const char *msg_id) { int i; for (i = 0; i < 8; i++) if (sent[i].msg_id[0] && str_eq(sent[i].msg_id, msg_id)) return sent[i].gui_id; return 0; }
@@ -588,7 +592,9 @@ static int gui_start(void)
     if (chat_peer[0]) chat_for(chat_peer, 0, 0);
     if (sessions) for (i = 0; i < sessions->n; i++)                   /* one entry per device; a LID-only entry (number unknown) waits for its first text */
         if (!sessions->e[i].lid || sessions->e[i].alt[0] || is_self(sessions->e[i].user, 1)) chat_for(sessions->e[i].user, sessions->e[i].lid, 0);
+#ifdef WA_HISTSYNC
     load_history();                                                      /* the chats and texts of the phone's bootstrap (SYS:tachyon.history) */
+#endif
     gui_set_connection(GUI_CONN_CONNECTING, "Schl\xC3\xBCssel werden berechnet ...");   /* UTF-8: gui_set_connection converts to Latin-1 (live run 9 showed "Schl?ssel") */
     gui_redraw_all();
     fast_after_gui = AvailMem(MEMF_FAST);
@@ -811,7 +817,9 @@ int main(void)
                 io.sessions_loaded = 1;
                 logf1("sessions: SYS:tachyon.sessions loaded: %s%u sessions", "", sessions->n);
             }
-            io.hist_alloc = hist_alloc; io.hist_free = hist_free; io.on_history = on_history;   /* the phone's history bootstrap -> SYS:tachyon.history + chat list */
+#ifdef WA_HISTSYNC                                                       /* make HISTSYNC=1: the phone's history bootstrap -> SYS:tachyon.history + chat list (SIGNAL.md 7, off by default) */
+            io.hist_alloc = hist_alloc; io.hist_free = hist_free; io.on_history = on_history;
+#endif
             n = read_file("SYS:chat.txt", ctext, sizeof ctext - 1);
             if (n > 0) {
                 uint32_t i = 0, k = 0, secs = 0;
@@ -835,7 +843,9 @@ int main(void)
     host_now = nowstr;
     if (pair_mode && gui_start() == 0) {
         io.on_state = on_state; io.on_time = on_time; io.on_text = on_text; io.on_sent = on_sent; io.on_ack = on_ack; io.chat_input_to = chat_input_to;
+#ifdef WA_HISTSYNC
         io.on_progress = on_progress;
+#endif
     }
 
     /* offline part first: the three X25519 key pairs (~10 s on the 68000) while the stack starts in parallel */
@@ -889,9 +899,11 @@ int main(void)
             wa_fmt(aline, sizeof aline, "LOGIN: server prekeys %u, uploaded %u, active %d at %u ms, stanzas %u, acks %u, messages %u, prekey generation %u ms\n",
                    io.server_prekeys, io.prekeys_uploaded, io.active_set, io.t_active, io.frames_after_login, io.acks_sent, io.messages_seen, io.d_prekeys);
             out(aline);
+#ifdef WA_HISTSYNC
             wa_fmt(aline, sizeof aline, "HISTORY: loaded %u chats / %u messages from SYS:tachyon.history in %u ms; bootstraps received %u (%u chats, %u messages, parsed in %u ms, buffers %u bytes peak, file written in %u ms)\n",
                    hist_loaded_chats, hist_loaded_msgs, hist_load_ms, io.hist_received, io.hist_chats, io.hist_msgs, io.d_history, hist_mem_peak, hist_write_ms);
             out(aline);
+#endif
             wa_fmt(aline, sizeof aline, "MESSAGES: sent %u (server ack at %u ms, peer receipt at %u ms), received %u (last at %u ms), undecryptable %u, receipts %u, sessions started %u (last X3DH %u ms), encrypt %u ms, decrypt %u ms\n",
                    io.msgs_sent, io.t_msg_ack, io.t_msg_receipt, io.msgs_received, io.t_msg_received, io.msgs_failed, io.receipts_sent, io.sessions_started, io.d_session, io.d_encrypt, io.d_decrypt);
             out(aline);

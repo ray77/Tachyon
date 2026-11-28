@@ -154,7 +154,17 @@ Stand damit: Senden vom A500 zum Telefon läuft stabil (Versuche 4 und 8, fünf 
 
 Stand damit: **Text vom A500 zum Telefon und zurück, Ende zu Ende, auf dem emulierten A500, live in unter einer halben Sekunde je Nachricht derselben Kette** (Versuche 4, 8, 14 und 15). Offen: Gruppen (Sender Keys), Medien, Retry-Receipts, mehr als 4 Sitzungen, echte Hardware.
 
-## 7. Verlauf: der History-Bootstrap des Telefons (Stand 2026-11-28, offline)
+## 7. Verlauf: der History-Bootstrap des Telefons (Stand 2026-11-28, offline – **im Standardbuild abgeschaltet**)
+
+**Entscheidung des Nutzers (2026-11-28, nach Live-Lauf 17): kein Verlauf vom Telefon, der A500 führt seinen eigenen
+(STORE.md).** Die Kette unten ist offline durchgängig gebaut und gemessen, bleibt aber hinter dem Build-Schalter
+`make HISTSYNC=1` (vbcc `-DWA_HISTSYNC`, nur das Glue `bench/wa_probe_amiga.c` setzt die Hooks; ohne sie nimmt der Core
+für eine lange Nachricht den alten Weg aus 2.5: bestätigen, quittieren, verwerfen). Sachliche Gründe, alle aus der
+**Offline**-Messung mit dem synthetischen Vektor, kein Live-Befund (in Lauf 17 kam kein Bootstrap an: `HISTORY: … bootstraps
+received 0`): 87,5 s (nach Tuning 58,5 s) Entpacken und Parsen für 144 KB plus ≈ 48 s Entschlüsseln auf dem 68000; 65 KB
+Puffer gegen ≈ 30 KB freies Fast-RAM im Live-Build; ≈ 29 KB Binary (Parser, Dateiformat, Streaming-inflate bleiben im
+Unity-Build, bis der Core-Pfad ebenfalls hinter `WA_HISTSYNC` liegt – `tests/wa_probe_core.c`, Signal-Session). Keine
+weitere Arbeit an diesem Pfad (Parser, inflate, In-place-Entschlüsselung); `make run-histsync` nur noch als Beleg.
 
 ### 7.1 Was das Telefon schickt
 
@@ -232,10 +242,9 @@ Namen/Pushnames, Platzhalter, Stubs, ein 40-KB-Text), **143 965 Byte gepackt, 55
 | `SYS:tachyon.history` beim Start laden (Startpfad) | 1,0 s | |
 
 Live käme vor dem Ganzen das X3DH als Responder (≈ 70 s) und, bezogen auf 166 KB, etwa 67 s Entpacken/Parsen plus 48 s
-Entschlüsseln: rund **drei Minuten** 68000-Zeit für eine einmalige Nachricht, mit laufendem Heartbeat und GUI-Status; der
-Ziel­wert < 60 s gilt für den gemessenen 144-KB-Vektor und wird für 166 KB knapp verfehlt. Hebel: ein Assembler-Kern für
-inflate (Symbolschleife und Kopie; der C-Kern braucht 14 KB/s, Assembler-zlib auf 68000 schafft das Dreifache) und Chip-
-statt Fast-Zugriffe für die Eingabe. Puffer 65 KB; auf der 2-MiB-Maschine mit TheWire13 und dem 443-KB-Client bleiben laut
+Entschlüsseln: rund **drei Minuten** 68000-Zeit für eine einmalige Nachricht – einer der Gründe für die Entscheidung oben.
+Der Zielwert < 60 s gilt für den gemessenen 144-KB-Vektor und würde für 166 KB knapp verfehlt. Hebel wären ein
+Assembler-Kern für inflate (Symbolschleife und Kopie; der C-Kern braucht 14 KB/s) gewesen – nicht mehr verfolgt. Puffer 65 KB; auf der 2-MiB-Maschine mit TheWire13 und dem 443-KB-Client bleiben laut
 Integrations-Session **≈ 30 KB Fast-RAM** frei – die Zuteilung schlägt dann fehl, die Nachricht wird bestätigt und
 verworfen (Logzeile). Ausweg, noch nicht gebaut: Fenster, Parser und Ergebnis **hinter dem entschlüsselten Klartext im
 176-KiB-Nachrichtenpuffer** unterbringen (144 KB Nachricht + 65 KB Puffer passen nicht ganz: 176 KiB; mit dem Ergebnis in
@@ -253,9 +262,9 @@ als Offline-Nachricht durch den echten Core – X3DH als Responder, In-place-Ent
 3 Allokationen/3 Freigaben, Fortschritt bis 100 %, Quittungen `sender` und `hist_sync` mit der richtigen ID.
 Offline auf dem A500: `make run-histsync` (7.5), `make run-store` (STORE.md 5).
 
-### 7.7 Offen
+### 7.7 Offen (nur falls der Pfad je wieder eingeschaltet wird)
 
-- **Live noch nicht ausgelöst.** Der Bootstrap kommt nur einmal, direkt nach dem Verknüpfen. Zwei Wege: (a) erneut als
+- **Live nie ausgelöst.** Der Bootstrap kommt nur einmal, direkt nach dem Verknüpfen. Zwei Wege: (a) erneut als
   weiteres Gerät verknüpfen (Taktregel PROTOCOL.md 11: höchstens 3 Versuche je Sitzung, 5 Minuten Abstand, vorher
   angekündigt, nach dem ersten Fehlschlag Schluss; WhatsApp erlaubt 4 verknüpfte Geräte – :7/:8/:9 plus das zweite Gerät des
   Nutzers können die Grenze füllen, alte Geräte dann am Telefon entfernen; vorher `build/tachyon-a500.creds` und

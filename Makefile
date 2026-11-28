@@ -101,6 +101,7 @@ heartbeat-test: build/heartbeat_test
 # computing time and the pong heartbeat (network, manual: make wa-probe GAP=30)
 GAP ?= 30
 FAST ?= 1024   # Fast RAM of the emulated machine in KiB for run-probe (2048 = the client's minimum)
+HISTSYNC ?= 0  # 1: the probe evaluates the phone's history bootstrap (SIGNAL.md 7); off by default since 2026-11-28 (the device keeps its own history, STORE.md)
 WAIP ?= $(shell dig +short web.whatsapp.com | grep -E '^[0-9.]+$$' | head -1)
 PROBE_CORE := tests/wa_probe_core.c tests/wa_probe_core.h tests/certs/wa_rsa_chain.h tests/vectors/wa_client_payload.h
 # pairing (docs/PROTOCOL.md 11): the protocol modules and the QR encoder are part of the probe since the pair mode
@@ -405,7 +406,7 @@ run: build/amiga/x25519bench
 PROBE_UNITY := bench/amiga/wa_probe_unity.c
 build/amiga/wa_probe.s: $(PROBE_UNITY) $(CRYPTO_SRC) $(PROBE_CORE) $(PROBE_PROTO) $(PROBE_HDR) ui/screen.c ui/screen.h ui/amiga13.h ui/gui.c ui/gui.h ui/font8.c ui/font8.h ui/ftext.c ui/ftext.h net/bsdsock_io.c net/bsdsock_io.h net/bsdsocket13.h bench/wa_probe_amiga.c
 	@mkdir -p build/amiga
-	$(VC) $(VCFLAGS) $(PROBE_INC) $(PROBE_UNITY) -o=$@
+	$(VC) $(VCFLAGS) $(if $(filter 1,$(HISTSYNC)),-DWA_HISTSYNC) $(PROBE_INC) $(PROBE_UNITY) -o=$@
 
 build/amiga/wa_probe: bench/amiga/startup_probe.s build/amiga/wa_probe.s crypto/m68k/fe16.s crypto/m68k/sha256.s crypto/m68k/aes.s crypto/m68k/mont.s
 	$(VASM) $(VASMFLAGS) -o $@ $<
