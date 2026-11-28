@@ -48,6 +48,20 @@ static void mt_check2(const uint8_t *msg, uint32_t len, int want_r, const char *
     if (r != want_r || strcmp(out, want) != 0) printf("           message_text(%s): r=%d \"%s\" (want \"%s\")\n", what, r, out, want);
 }
 static void mt_check(const uint8_t *msg, uint32_t len, int want_r, const char *want, const char *what) { mt_check2(msg, len, want_r, want, want, what); }
+/* the prekey record when it is full of uploaded keys: the oldest uploaded ones go, pending ones stay */
+static void prekey_evict_tests(void)
+{
+    static wa_prekeys pk; hmac_drbg prng; uint8_t seed[32]; uint32_t i, n;
+    memset(seed, 7, sizeof seed); drbg_instantiate(&prng, seed, sizeof seed);
+    wa_prekeys_init(&pk);
+    wa_prekeys_generate(&pk, 60, &prng); wa_prekeys_mark_uploaded(&pk);
+    wa_prekeys_generate(&pk, 4, &prng);                                        /* 4 pending, record full */
+    CHECK(pk.n == WA_PREKEYS_MAX && wa_prekeys_pending(&pk) == 4 && wa_prekeys_generate(&pk, 1, &prng) == 0);
+    n = wa_prekeys_evict_uploaded(&pk, 10);
+    CHECK(n == 10 && pk.n == 54 && wa_prekeys_pending(&pk) == 4 && wa_prekeys_find(&pk, 1) == 0 && wa_prekeys_find(&pk, 10) == 0 && wa_prekeys_find(&pk, 11) != 0);
+    for (i = 0; i < pk.n; i++) if (!pk.k[i].uploaded) CHECK(pk.k[i].id >= 61);     /* the pending keys (ids 61-64) are untouched */
+    CHECK(wa_prekeys_evict_uploaded(&pk, 100) == 50 && pk.n == 4 && wa_prekeys_pending(&pk) == 4);   /* never more than the uploaded ones */
+}
 static void message_text_tests(void)
 {
     static uint8_t inner[256], msg[300], wrap[320]; pb_writer w, m, o;
@@ -521,6 +535,7 @@ static void reset(wa_probe_io *io, wa_creds *creds)
 int main(int argc, char **argv)
 {
     message_text_tests();
+    prekey_evict_tests();
     static wa_probe_io io; static wa_creds creds; static uint8_t seed[64]; FILE *f; int r;
     if (argc < 3 || argc > 4) { printf("usage: wa_pair_sim <pair_device_iq.bin> <pair_success_iq.bin> [signal_vectors.txt]\n"); return 2; }
     if (argc >= 4) {   /* the vector file as one text */

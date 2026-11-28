@@ -1414,6 +1414,14 @@ static int send_text_inner(const char *user, uint32_t device, int lid, const cha
 static uint32_t make_prekeys(uint32_t count, const char *when)
 {
     static heartbeat hb; uint32_t t0 = ms(), made;
+    if (io->prekeys->n + count > WA_PREKEYS_MAX) {
+        /* live run 29: 64 uploaded keys in the record, the server out of them (status senders fetch our bundle and we
+           never learn which key they took), no room for a batch -> the oldest uploaded keys go (whatsmeow keeps all) */
+        uint32_t lo = 0xffffffffu, i, want = io->prekeys->n + count - WA_PREKEYS_MAX, dropped;
+        for (i = 0; i < io->prekeys->n; i++) if (io->prekeys->k[i].uploaded && io->prekeys->k[i].id < lo) lo = io->prekeys->k[i].id;
+        dropped = wa_prekeys_evict_uploaded(io->prekeys, want);
+        wa_fmt(line, sizeof line, "prekeys: the record is full (%u): the %u oldest uploaded keys (ids from %u) dropped to make room; a sender still holding one of them fails once", (uint32_t)WA_PREKEYS_MAX, dropped, lo); logl(line);
+    }
     heartbeat_init(&hb, &w, io->now_ms, 4000, hb_send, 0); hb.poll = drain_poll;
     heartbeat_arm(&hb);
     made = wa_prekeys_generate(io->prekeys, count, &rng);
@@ -1472,7 +1480,7 @@ static int idle_work(void)
         wa_fmt(line, sizeof line, "keys: an X25519 key pair for the next ratchet step precomputed in %T s", ms() - t0); logl(line);
         if (hb.error) { logl("login: connection lost during the key precomputation"); return 0; }
     }
-    if (prekeys_low() && !wa_prekeys_pending(io->prekeys) && io->prekeys->n < WA_PREKEYS_MAX) {
+    if (prekeys_low() && !wa_prekeys_pending(io->prekeys)) {
         if (!make_prekeys(io->prekeys_wanted, "while online, the server runs out")) return 0;
     }
     if (prekeys_low() && wa_prekeys_pending(io->prekeys)) {
@@ -1480,6 +1488,7 @@ static int idle_work(void)
         if (u < 0) { logl("login: connection lost during the prekey upload"); return 0; }
         if (!u) { logl("prekeys: the upload was not accepted, not retried in this connection"); io->prekeys_low_notice = 0; }
     }
+    if (prekeys_low()) { io->prekeys_low_notice = 0; logl("prekeys: the server is out of our keys and no batch could be made: not retried in this connection"); }   /* never leave idle_work_due true with nothing to do (live run 29 spun here) */
     if (io->precompute_next && io->nextkeys && !io->nextkeys_ready) {
         uint32_t t0 = ms();
         heartbeat_init(&hb, &w, io->now_ms, 4000, hb_send, 0); hb.poll = drain_poll;
@@ -1492,7 +1501,7 @@ static int idle_work(void)
         if (io->save_nextkeys) io->save_nextkeys(io->ctx);
         if (hb.error) { logl("login: connection lost during the precomputation"); return 0; }
     }
-    if (io->prekeys && wa_prekeys_pending(io->prekeys) < io->prekeys_wanted && io->prekeys->n < WA_PREKEYS_MAX) {
+    if (io->prekeys && wa_prekeys_pending(io->prekeys) < io->prekeys_wanted) {
         if (!make_prekeys(io->prekeys_wanted - wa_prekeys_pending(io->prekeys), "while online, for the next upload")) return 0;
     }
     return 1;
@@ -1500,7 +1509,7 @@ static int idle_work(void)
 static int idle_work_due(uint32_t left)
 {
     int pending = (io->precompute_next && io->nextkeys && !io->nextkeys_ready) ||
-                  (io->prekeys && wa_prekeys_pending(io->prekeys) < io->prekeys_wanted && io->prekeys->n < WA_PREKEYS_MAX);
+                  (io->prekeys && wa_prekeys_pending(io->prekeys) < io->prekeys_wanted);   /* every condition here has its action in idle_work (run 29: a true one without an action spun the linger loop) */
     if (prekeys_low()) return 1;                                                /* the server runs out of our prekeys: now */
     if (sessions_dirty && (left <= 5000 || ms() - last_activity >= 5000)) return 1;   /* the record: 5 s after the last message */
     if (stale_sessions() && ms() - last_activity >= 3000) return 1;                /* the sending half of a ratchet step: 3 s after the message */

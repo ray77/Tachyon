@@ -70,6 +70,19 @@ int wa_prekeys_read(wa_prekeys *ps, const uint8_t *in, uint32_t len)
 
 const wa_prekey *wa_prekeys_find(const wa_prekeys *ps, uint32_t id) { uint32_t i; for (i = 0; i < ps->n; i++) if (ps->k[i].id == id) return &ps->k[i]; return 0; }
 
+uint32_t wa_prekeys_evict_uploaded(wa_prekeys *ps, uint32_t count)
+{
+    uint32_t dropped = 0;
+    while (dropped < count) {
+        uint32_t i, best = 0, best_id = 0xffffffffu; int found = 0;
+        for (i = 0; i < ps->n; i++) if (ps->k[i].uploaded && ps->k[i].id < best_id) { best_id = ps->k[i].id; best = i; found = 1; }
+        if (!found) break;
+        wa_prekeys_remove(ps, ps->k[best].id);
+        dropped++;
+    }
+    return dropped;
+}
+
 int wa_prekeys_remove(wa_prekeys *ps, uint32_t id)
 {
     uint32_t i, j;

@@ -33,6 +33,10 @@ uint32_t wa_prekeys_write(uint8_t *out, uint32_t cap, const wa_prekeys *ps);    
 int      wa_prekeys_read(wa_prekeys *ps, const uint8_t *in, uint32_t len);      /* 1 = valid record */
 const wa_prekey *wa_prekeys_find(const wa_prekeys *ps, uint32_t id);            /* 0 = not held */
 int      wa_prekeys_remove(wa_prekeys *ps, uint32_t id);                        /* a one-time prekey was used (Signal responder): 1 = removed */
+/* the record is full of uploaded keys the server already handed out (status senders fetch our bundle too, and we never
+ * see which key they took): drop the count oldest uploaded keys (lowest ids) so a new batch fits; pending keys stay.
+ * A sender still holding one of them gets a NO_PREKEY failure for that one message. Returns how many were dropped. */
+uint32_t wa_prekeys_evict_uploaded(wa_prekeys *ps, uint32_t count);
 
 /* node storage for one upload IQ (the nodes point into this struct, into ps and into iq_id) */
 typedef struct wa_prekey_upload {
