@@ -37,8 +37,8 @@
 #define GUI_ACT_SEND   1            /* text composed for gui_action_chat(): fetch it with gui_take_outgoing */
 #define GUI_ACT_QUIT   2            /* Amiga-Q or Esc twice */
 #define GUI_ACT_SWITCH 3            /* the user selected another chat (gui_action_chat()) */
-#define GUI_ACT_WIPE_HISTORY 4      /* the user confirmed "Historie l\xF6schen" in the help (L, then J): the caller wipes its
-                                     * files and calls gui_clear_all() */
+#define GUI_ACT_WIPE_HISTORY 4      /* the user confirmed "Alle Chats l\xF6schen" in the help (L, then J): the caller wipes its
+                                     * chat and message files (names stay) and calls gui_clear_all() */
 
 /* text/scroll paths (gui_set_text_mode / gui_set_scroll_mode), measured in the demo */
 #define GUI_TEXT_FAST   1           /* own renderer into the planes (ui/ftext.c) */

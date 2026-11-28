@@ -122,7 +122,7 @@ static ULONG  today_day;            /* days since 1970 of "today" in local time,
 static int    text_mode = GUI_TEXT_FAST, scroll_mode = GUI_SCROLL_BLIT, last_scrolled;
 static int    focus;                /* 0 list, 1 input */
 static int    help_open, help_dirty, esc_armed, insert_mode = 1;
-static int    wipe_ask;             /* the help shows "Historie l\xF6schen? J/N" and waits for the answer */
+static int    wipe_ask;             /* the help shows "Alle Chats l\xF6schen? ... J = ja" and waits for the answer */
 static int    hdr_dirty, list_dirty_all, conv_dirty, input_dirty, status_dirty;
 static int    conv_full;            /* the conversation needs a full layout (status/day/scroll changed, rows dropped) */
 static int    list_top, conv_scroll;
@@ -1066,7 +1066,7 @@ static const char *help_lines[] = {
     "Esc            Eingabe l\xF6schen, zweimal: Beenden",
     "Amiga+Q        Beenden",
     "F1 / Help      diese Hilfe (jede Taste schlie\xDFt sie)",
-    "L              Historie l\xF6schen (Chats + Nachrichten)",   /* the last line is the button */
+    "L              Alle Chats l\xF6schen (Namen bleiben)",   /* the last line is the button */
     0
 };
 #define HELP_LINE_Y(i) (HELP_Y + 2 + 8 * ((i) + 2))
@@ -1086,7 +1086,7 @@ static void draw_help(void)
         int button = (i == n - 1), bg = button ? (wipe_ask ? P_RED : P_IN) : P_SEL;
         y = HELP_LINE_Y(i);
         cells_clear(HELP_COL + 1, HELP_COLS - 2, bg);
-        if (button && wipe_ask) cells_puts(HELP_COL + 2, "Historie l\xF6schen? J = ja, jede andere Taste = nein", P_WHITE, bg, FTEXT_BOLD, HELP_COL + HELP_COLS - 1);
+        if (button && wipe_ask) cells_puts(HELP_COL + 1, "Alle Chats l\xF6schen? Namen bleiben. J = ja, sonst nein", P_WHITE, bg, FTEXT_BOLD, HELP_COL + HELP_COLS - 1);   /* 53 cells */
         else {
             cells_puts(HELP_COL + 2, help_lines[i], P_WHITE, bg, 0, HELP_COL + HELP_COLS - 1);
             { int k; for (k = HELP_COL + 2; k < HELP_COL + 2 + HELP_KEYW; k++) cell_fg[k] = P_GREEN; }   /* the key column */
@@ -1273,7 +1273,7 @@ int gui_pump(LONG key)
     int shift = (qual & SCR_QUAL_SHIFT) != 0, amiga = (qual & SCR_QUAL_AMIGA) != 0;
     action_chat = -1;
     if (key == SCR_KEY_TIMEOUT) return GUI_ACT_NONE;
-    if (help_open) {                                                               /* the help swallows every key; L (or a click on its last line) asks, J wipes */
+    if (help_open) {                                                               /* the help swallows every key; L (or a click on its last line) asks "Alle Chats l\xF6schen?", J wipes */
         if (wipe_ask) { help_close(); return (key == 'j' || key == 'J') ? GUI_ACT_WIPE_HISTORY : GUI_ACT_NONE; }
         if (key == 'l' || key == 'L') { wipe_ask = 1; help_dirty = 1; return GUI_ACT_NONE; }
         if (key == SCR_KEY_MOUSE) {

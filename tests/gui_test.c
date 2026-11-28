@@ -355,11 +355,11 @@ int main(int argc, char **argv)
     gui_redraw_dirty();
     CHECK(row_has(0, 238, 20, "weitere"), "list footer shows 'weitere': '%s'", row_text(0, 238, 20));
 
-    /* ---- help: the "Historie l\xF6schen" button (L or a click), the J/N question, GUI_ACT_WIPE_HISTORY, gui_clear_all ---- */
+    /* ---- help: the "Alle Chats l\xF6schen" button (L or a click), the J/N question, GUI_ACT_WIPE_HISTORY, gui_clear_all ---- */
     {
         int act, by = 32 + 2 + 8 * (10 + 2);                               /* HELP_LINE_Y of the 11th help line (index 10) */
         key(SCR_KEY_RAW | 0x50); gui_redraw_dirty();
-        CHECK(gui_help_visible() && row_has(23, by, 55, "Historie l\xF6schen"), "wipe button is the last help line: '%s'", row_text(23, by, 55));
+        CHECK(gui_help_visible() && row_has(23, by, 55, "Alle Chats l\xF6schen"), "wipe button is the last help line: '%s'", row_text(23, by, 55));
         act = key('l'); gui_redraw_dirty();
         CHECK(act == GUI_ACT_NONE && gui_help_visible() && row_has(23, by, 55, "J = ja"), "L asks for confirmation: '%s'", row_text(23, by, 55));
         act = key('n'); gui_redraw_dirty();
