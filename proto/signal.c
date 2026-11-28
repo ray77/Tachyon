@@ -6,7 +6,6 @@
 #include "ed25519.h"
 #include "pb.h"
 #include "prekeys.h"
-#include "yield.h"
 
 /* SIG_BODY_MAX: proto/signal.h */
 #define SIG_INNER_MAX (1 + 2 + 33 + 6 + 6 + 3 + SIG_BODY_MAX + SIG_MAC_LEN)
@@ -219,7 +218,7 @@ int sig_encrypt(sig_session *s, const sig_local *me, const uint8_t *pt, uint32_t
  * field arithmetic wants its 32-byte inputs word-aligned */
 typedef struct { uint8_t ratchet[32]; uint32_t counter, prev; const uint8_t *ct; uint32_t ctlen; int have_ratchet; } sig_msg;
 
-static int parse_message(const uint8_t *in, uint32_t len, sig_msg *m, uint32_t max_body)
+static int parse_message(const uint8_t *in, uint32_t len, sig_msg *m)
 {
     const uint8_t *p, *end, *d; uint32_t f, wire, v, l;
     sig_zero(m, sizeof *m);
@@ -233,7 +232,7 @@ static int parse_message(const uint8_t *in, uint32_t len, sig_msg *m, uint32_t m
         else if (f == 4 && wire == PB_BYTES) { m->ct = d; m->ctlen = l; }
     }
     if (p != end) return SIG_ERR_FORMAT;
-    if (!m->have_ratchet || !m->ct || m->ctlen < 16 || (m->ctlen & 15) || m->ctlen > max_body) return SIG_ERR_FORMAT;
+    if (!m->have_ratchet || !m->ct || m->ctlen < 16 || (m->ctlen & 15) || m->ctlen > SIG_BODY_MAX) return SIG_ERR_FORMAT;
     return SIG_OK;
 }
 
@@ -262,27 +261,6 @@ static void push_skipped(sig_state *st, const uint8_t *pub, uint32_t counter, co
     chain_message_keys(ck, k->cipher, k->mac, k->iv);
 }
 
-/* the long path (sig_decrypt_inplace): HMAC and AES-CBC over a body of hundreds of KB take the 68000 seconds,
- * so both yield (CRYPTO_YIELD: heartbeat, keepalive, GUI) every 4 KB / 64 blocks like AES-GCM does */
-static void hmac_update_yield(hmac_sha256_ctx *c, const uint8_t *p, uint32_t n)
-{
-    while (n) { uint32_t k = n > 4096 ? 4096 : n; hmac_sha256_update(c, p, k); p += k; n -= k; CRYPTO_YIELD(); }
-}
-static void cbc_decrypt_inplace(aes_key *k, const uint8_t iv[16], uint8_t *buf, uint32_t len)
-{
-    uint8_t ivc[16], next[16];
-    sig_cp(ivc, iv, 16);
-    while (len) {
-        uint32_t n = len > 1024 ? 1024 : len;
-        sig_cp(next, buf + n - 16, 16);                  /* the last ciphertext block is the next chunk's IV: save it first */
-        aes_cbc_decrypt(k, ivc, buf, n, buf);            /* aes_cbc_decrypt copies each block before it writes: in == out is fine */
-        sig_cp(ivc, next, 16);
-        buf += n; len -= n;
-        CRYPTO_YIELD();
-    }
-    sig_zero(ivc, 16); sig_zero(next, 16);
-}
-
 /* the sending half of a DH ratchet step (getOrCreateChainKey's second part): our fresh ratchet key pair, the sending chain
  * from the root key with the peer's newest ratchet key. Deferred from the receive; same result, later. */
 static void settle_sending_chain(sig_state *st, const sig_local *me)
@@ -302,13 +280,12 @@ int sig_session_settle(sig_session *s, const sig_local *me)
     return 1;
 }
 
-/* SessionCipher.DecryptWithState on one state (the caller hands a copy and commits on success). pt = 0: the body is
- * decrypted in place inside `in` (sig_decrypt_inplace), *pt_out then points into it; otherwise into pt[0..cap). */
-static int decrypt_with_state(sig_state *st, const sig_local *me, const uint8_t *in, uint32_t len, uint8_t *pt, uint32_t cap, uint8_t **pt_out, uint32_t *ptlen)
+/* SessionCipher.DecryptWithState on one state (the caller hands a copy and commits on success) */
+static int decrypt_with_state(sig_state *st, const sig_local *me, const uint8_t *in, uint32_t len, uint8_t *pt, uint32_t cap, uint32_t *ptlen)
 {
-    sig_msg m; sig_recv_chain *ch; uint8_t ckey[32], mkey[32], iv[16], mac[32]; hmac_sha256_ctx hc; int r; uint32_t i, pad; int inplace = pt == 0;
+    sig_msg m; sig_recv_chain *ch; uint8_t ckey[32], mkey[32], iv[16], mac[32]; hmac_sha256_ctx hc; int r; uint32_t i, pad;
     if (!st->valid) return SIG_ERR_NO_SESSION;
-    if ((r = parse_message(in, len, &m, inplace ? 0xffffffffu : SIG_BODY_MAX)) != SIG_OK) return r;
+    if ((r = parse_message(in, len, &m)) != SIG_OK) return r;
     ch = find_chain(st, m.ratchet);
     if (!ch) {
         /* DH ratchet (getOrCreateChainKey): receiver chain with our current ratchet key now (one ladder); the fresh
@@ -340,22 +317,16 @@ static int decrypt_with_state(sig_state *st, const sig_local *me, const uint8_t 
     /* MAC over sender identity, receiver identity, version byte + protobuf */
     hmac_sha256_init(&hc, mkey, 32);
     mac_update_ident(&hc, st->remote_ident); mac_update_ident(&hc, st->local_ident);
-    if (inplace) hmac_update_yield(&hc, in, len - SIG_MAC_LEN); else hmac_sha256_update(&hc, in, len - SIG_MAC_LEN);
+    hmac_sha256_update(&hc, in, len - SIG_MAC_LEN);
     hmac_sha256_final(&hc, mac);
     r = ct_eq(mac, in + len - SIG_MAC_LEN, SIG_MAC_LEN) ? SIG_OK : SIG_ERR_MAC;
     sig_zero(mac, 32); sig_zero(mkey, 32);
     if (r != SIG_OK) { sig_zero(ckey, 32); return r; }
     aes_set_key(&ak, ckey, 256);
-    if (inplace) {
-        pt = (uint8_t *)m.ct;                            /* the caller's buffer (sig_decrypt_inplace takes it non-const) */
-        cbc_decrypt_inplace(&ak, iv, pt, m.ctlen);
-    } else {
-        if (m.ctlen > cap) { sig_zero(ckey, 32); sig_zero(&ak, sizeof ak); return SIG_ERR_BUFFER; }
-        sig_cp(body_ct, m.ct, m.ctlen);
-        aes_cbc_decrypt(&ak, iv, body_ct, m.ctlen, pt);
-    }
+    if (m.ctlen > cap) { sig_zero(ckey, 32); sig_zero(&ak, sizeof ak); return SIG_ERR_BUFFER; }
+    sig_cp(body_ct, m.ct, m.ctlen);
+    aes_cbc_decrypt(&ak, iv, body_ct, m.ctlen, pt);
     sig_zero(ckey, 32); sig_zero(&ak, sizeof ak);
-    *pt_out = pt;
     pad = pt[m.ctlen - 1];
     if (pad == 0 || pad > 16 || pad > m.ctlen) { sig_zero(pt, m.ctlen); return SIG_ERR_PADDING; }
     for (i = 0; i < pad; i++) if (pt[m.ctlen - 1 - i] != pad) { sig_zero(pt, m.ctlen); return SIG_ERR_PADDING; }
@@ -387,10 +358,10 @@ static int parse_pkmsg(const uint8_t *in, uint32_t len, sig_pkmsg *m)
 
 static sig_state work; static sig_session backup;
 
-static int sig_decrypt_ex(sig_session *s, const sig_local *me, int is_pkmsg, const uint8_t *in, uint32_t len, uint8_t *pt, uint32_t cap, uint8_t **pt_out, uint32_t *ptlen, uint32_t *used_opk_id)
+int sig_decrypt(sig_session *s, const sig_local *me, int is_pkmsg, const uint8_t *in, uint32_t len, uint8_t *pt, uint32_t cap, uint32_t *ptlen, uint32_t *used_opk_id)
 {
     const uint8_t *inner_p = in; uint32_t inner_len = len, opk_used = 0; int r, fresh = 0;
-    *ptlen = 0; *used_opk_id = 0; *pt_out = pt;
+    *ptlen = 0; *used_opk_id = 0;
     if (is_pkmsg) {
         sig_pkmsg pk;
         if ((r = parse_pkmsg(in, len, &pk)) != SIG_OK) return r;
@@ -424,7 +395,7 @@ static int sig_decrypt_ex(sig_session *s, const sig_local *me, int is_pkmsg, con
     }
     /* the current state, on a copy; committed only after the MAC verified */
     work = s->cur;
-    r = decrypt_with_state(&work, me, inner_p, inner_len, pt, cap, pt_out, ptlen);
+    r = decrypt_with_state(&work, me, inner_p, inner_len, pt, cap, ptlen);
     if (r == SIG_OK) {
         s->cur = work;
         if (opk_used && me->prekeys) { wa_prekeys_remove(me->prekeys, opk_used); *used_opk_id = opk_used; }
@@ -435,24 +406,13 @@ static int sig_decrypt_ex(sig_session *s, const sig_local *me, int is_pkmsg, con
         /* the archived state (DecryptWithRecord): success promotes it */
         int r2;
         work = s->prev;
-        r2 = decrypt_with_state(&work, me, inner_p, inner_len, pt, cap, pt_out, ptlen);
+        r2 = decrypt_with_state(&work, me, inner_p, inner_len, pt, cap, ptlen);
         if (r2 == SIG_OK) { s->prev = s->cur; s->cur = work; sig_zero(&work, sizeof work); return SIG_OK; }
         if (r2 == SIG_ERR_OLD_COUNTER) r = r2;
     }
     if (fresh) { *s = backup; sig_zero(&backup, sizeof backup); }   /* the new state is not kept when its first message fails */
     sig_zero(&work, sizeof work);
     return r;
-}
-
-int sig_decrypt(sig_session *s, const sig_local *me, int is_pkmsg, const uint8_t *in, uint32_t len, uint8_t *pt, uint32_t cap, uint32_t *ptlen, uint32_t *used_opk_id)
-{
-    uint8_t *po;
-    return sig_decrypt_ex(s, me, is_pkmsg, in, len, pt, cap, &po, ptlen, used_opk_id);
-}
-
-int sig_decrypt_inplace(sig_session *s, const sig_local *me, int is_pkmsg, uint8_t *in, uint32_t len, uint8_t **pt, uint32_t *ptlen, uint32_t *used_opk_id)
-{
-    return sig_decrypt_ex(s, me, is_pkmsg, in, len, 0, 0, pt, ptlen, used_opk_id);
 }
 
 int sig_session_knows(const sig_session *s, int is_pkmsg, const uint8_t *in, uint32_t len)
@@ -463,7 +423,7 @@ int sig_session_knows(const sig_session *s, int is_pkmsg, const uint8_t *in, uin
         return (s->cur.valid && ct_eq(s->cur.base_key, pk.base, 32)) || (s->has_prev && s->prev.valid && ct_eq(s->prev.base_key, pk.base, 32));
     } else {
         sig_msg m; sig_state st;
-        if (parse_message(in, len, &m, 0xffffffffu) != SIG_OK) return 0;
+        if (parse_message(in, len, &m) != SIG_OK) return 0;
         if (s->cur.valid) { st = s->cur; if (find_chain(&st, m.ratchet)) return 1; }
         if (s->has_prev && s->prev.valid) { st = s->prev; if (find_chain(&st, m.ratchet)) return 1; }
         return 0;

@@ -40,7 +40,7 @@ struct wa_prekeys;
 #define SIG_MAX_FUTURE   2000     /* libsignal maxFutureMessages */
 #define SIG_BODY_MAX     6144     /* padded plaintext / ciphertext body of sig_encrypt / sig_decrypt (static buffers); the phone's
                                      first message to a new device (app state keys) was 2757 bytes on the wire in the second live
-                                     attempt. Longer messages take sig_decrypt_inplace (no limit, no copy). */
+                                     attempt; longer messages are acknowledged and dropped (tests/wa_probe_core.c). */
 #define SIG_USER_MAX     24
 #define SIG_STORE_MAX    4        /* sessions (one per remote device): 15 KB store + 15 KB record in the A500's Chip RAM */
 
@@ -122,11 +122,6 @@ int  sig_encrypt(sig_session *s, const sig_local *me, const uint8_t *pt, uint32_
 /* pkmsg (is_pkmsg = 1: X3DH as responder if the base key is new) or msg -> plaintext (still WhatsApp-padded).
  * *used_opk_id receives the one-time prekey a successful pkmsg consumed (0 = none): the caller removes it from the record. */
 int  sig_decrypt(sig_session *s, const sig_local *me, int is_pkmsg, const uint8_t *in, uint32_t len, uint8_t *pt, uint32_t cap, uint32_t *ptlen, uint32_t *used_opk_id);
-/* the same for a message of any length (the phone's 166 KB history bootstrap, docs/SIGNAL.md 7): the body is decrypted
- * IN PLACE inside `in` (the receive buffer) after the MAC over the whole message verified, so no second buffer of its
- * size exists; *pt points into `in` afterwards (the plaintext, still WhatsApp-padded), the ciphertext is gone. HMAC and
- * AES-CBC yield (CRYPTO_YIELD) every 4 KB / 64 blocks. On a MAC failure `in` is untouched (a second session may try). */
-int  sig_decrypt_inplace(sig_session *s, const sig_local *me, int is_pkmsg, uint8_t *in, uint32_t len, uint8_t **pt, uint32_t *ptlen, uint32_t *used_opk_id);
 
 /* ---- the store: one session per remote device, serialised as one record with SHA-256 ------------------- */
 /* alt: the device's other address (its LID when user is a phone number, its number when user is a LID), empty = unknown.

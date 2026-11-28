@@ -441,7 +441,7 @@ func checkMessage(path, want string) {
 }
 
 func main() {
-	mode := flag.String("mode", "vectors", "vectors | check-message | hist | hist-zlib")
+	mode := flag.String("mode", "vectors", "vectors | check-message")
 	in := flag.String("in", "", "check-message: the pkmsg body")
 	want := flag.String("want", "", "check-message: the expected text")
 	flag.Parse()
@@ -450,10 +450,6 @@ func main() {
 		vectors()
 	case "check-message":
 		checkMessage(*in, *want)
-	case "hist":
-		histVectors()
-	case "hist-zlib":
-		os.Stdout.Write(histZlib())
 	default:
 		must(fmt.Errorf("unknown mode %q", *mode))
 	}

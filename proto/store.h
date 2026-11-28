@@ -29,7 +29,7 @@
 
 /* message record flags (log byte 1) and tail status */
 #define STORE_SRC_LOCAL     0                     /* seen by this device */
-#define STORE_SRC_BOOTSTRAP 1                     /* the phone's history bootstrap (proto/histsync.c) */
+#define STORE_SRC_BOOTSTRAP 1                     /* a history sync from the phone (not built; reserved) */
 #define STORE_SRC_ONDEMAND  2                     /* later on-demand history sync */
 #define STORE_KIND_TEXT  0
 #define STORE_KIND_MEDIA 1                        /* text is a placeholder ("[Bild]") */

@@ -23,7 +23,7 @@
 #include "tls13.h"
 #include "qr.h"
 
-struct wa_creds; struct wa_prekeys; struct wa_nextkeys; struct sig_store; struct hs_result;
+struct wa_creds; struct wa_prekeys; struct wa_nextkeys; struct sig_store;
 
 /* io->mode */
 #define WA_MODE_PROBE 0     /* the connection probe: handshake, first frame decrypted, close (unchanged behaviour) */
@@ -44,11 +44,6 @@ struct wa_creds; struct wa_prekeys; struct wa_nextkeys; struct sig_store; struct
 #define WA_MSG_DELIVERED 2    /* the peer's <receipt> (no type) */
 #define WA_MSG_READ      3    /* <receipt type=read> */
 #define WA_MSG_FAILED    4    /* <ack error=...> */
-
-/* io->on_progress phases */
-#define WA_HIST_DECRYPT 1     /* the long message is being decrypted (X3DH + MAC + AES-CBC in place; percent 0) */
-#define WA_HIST_PARSE   2     /* inflating and parsing: percent of the compressed payload consumed */
-#define WA_HIST_DONE    3     /* parsed; percent 100 (or the result was dropped: percent 0) */
 
 #define WA_PROBE_MSG_MAX 16384      /* pending TLS plaintext, inflated node (handshake frames are < 1 KiB) */
 #define WA_PROBE_MSGBUF  180224     /* the WebSocket message buffer: one WA frame must fit whole (the offline batch's
@@ -135,17 +130,6 @@ typedef struct wa_probe_io {
     void (*on_ack)(void *ctx, const char *msg_id, int status);              /* WA_MSG_*: every <ack class=message> and <receipt> with an id */
     int (*chat_input_to)(void *ctx, char *user, uint32_t ucap, uint32_t *device, int *lid, char *line, uint32_t cap);
                                                                             /* like chat_input, with the destination (user "" = chat_user); preferred when set */
-    /* the history bootstrap (proto/histsync.h, docs/SIGNAL.md 7): with hist_alloc set, a message longer than the small
-       path's limit (the phone's 166 KB HistorySyncNotification after pairing) is decrypted in place in the receive buffer
-       (X3DH as responder included), inflated through a 32 KiB window and parsed; the result goes to on_history, then the
-       message receipt and whatsmeow's <receipt type=hist_sync> are sent. The window, the parser and the result (~64 KB in
-       all) are taken from hist_alloc for the duration and returned through hist_free. Without hist_alloc such a message
-       is acknowledged, receipted and dropped as before. */
-    void *(*hist_alloc)(void *ctx, uint32_t n);
-    void (*hist_free)(void *ctx, void *p, uint32_t n);
-    void (*on_history)(void *ctx, const struct hs_result *r, uint32_t sync_type, uint32_t d_ms);   /* keep it (SYS:tachyon.history) and show it */
-    void (*on_progress)(void *ctx, int phase, uint32_t percent);        /* WA_HIST_*: the status line while the bootstrap is processed */
-    uint32_t hist_received, hist_chats, hist_msgs, d_history;           /* bootstraps parsed in this run, the last one's chats / kept messages / ms */
     uint32_t msgs_sent, msgs_received, msgs_failed, msgs_deferred, receipts_sent, sessions_started;   /* deferred = too long for this build, acknowledged */
     uint32_t rx_bytes;              /* raw bytes taken from the socket (TLS records) in this run: a stall diagnostic */
     uint32_t d_session, d_encrypt, d_decrypt;   /* durations: last X3DH, last encrypt, last decrypt */

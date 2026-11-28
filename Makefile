@@ -101,14 +101,13 @@ heartbeat-test: build/heartbeat_test
 # computing time and the pong heartbeat (network, manual: make wa-probe GAP=30)
 GAP ?= 30
 FAST ?= 1024   # Fast RAM of the emulated machine in KiB for run-probe (2048 = the client's minimum)
-HISTSYNC ?= 0  # 1: the probe evaluates the phone's history bootstrap (SIGNAL.md 7); off by default since 2026-11-28 (the device keeps its own history, STORE.md)
 WAIP ?= $(shell dig +short web.whatsapp.com | grep -E '^[0-9.]+$$' | head -1)
 PROBE_CORE := tests/wa_probe_core.c tests/wa_probe_core.h tests/certs/wa_rsa_chain.h tests/vectors/wa_client_payload.h
 # pairing (docs/PROTOCOL.md 11): the protocol modules and the QR encoder are part of the probe since the pair mode
-PROBE_PROTO := proto/wabinary.c proto/identity.c proto/clientpayload.c proto/pairing.c proto/creds.c proto/prekeys.c proto/inflate.c proto/nextkeys.c proto/signal.c proto/histsync.c proto/histfile.c ui/qr.c
+PROBE_PROTO := proto/wabinary.c proto/identity.c proto/clientpayload.c proto/pairing.c proto/creds.c proto/prekeys.c proto/inflate.c proto/nextkeys.c proto/signal.c ui/qr.c
 PROBE_INC := -Itests -Iproto -Iui
 # every header the probe builds include: a changed constant (WA_PLATFORM_TYPE, 2026-11-27) must rebuild the A500 binary
-PROBE_HDR := tests/wa_probe_core.h proto/wabinary.h proto/identity.h proto/clientpayload.h proto/pairing.h proto/creds.h proto/prekeys.h proto/inflate.h proto/nextkeys.h proto/signal.h proto/histsync.h proto/histfile.h proto/pb.h ui/qr.h
+PROBE_HDR := tests/wa_probe_core.h proto/wabinary.h proto/identity.h proto/clientpayload.h proto/pairing.h proto/creds.h proto/prekeys.h proto/inflate.h proto/nextkeys.h proto/signal.h proto/pb.h ui/qr.h
 build/wa_probe: tests/wa_probe.c $(PROBE_CORE) $(PROBE_PROTO) $(PROBE_HDR) $(CRYPTO_SRC) crypto/ref/heartbeat.h crypto/ref/tls13.h
 	@mkdir -p build
 	$(HOSTCC) $(HOST_CFLAGS) $(PROBE_INC) tests/wa_probe.c tests/wa_probe_core.c $(PROBE_PROTO) $(CRYPTO_SRC) -o $@
@@ -144,7 +143,7 @@ build/wa_pair_sim: tests/wa_pair_sim.c tests/clientpayload_test.c $(PROBE_CORE) 
 
 .PHONY: pair-sim
 pair-sim: build/wa_pair_sim
-	./build/wa_pair_sim tests/vectors/pair_device_iq.bin tests/vectors/pair_success_iq.bin tests/vectors/signal_vectors.txt tests/vectors/histsync_vectors.txt
+	./build/wa_pair_sim tests/vectors/pair_device_iq.bin tests/vectors/pair_success_iq.bin tests/vectors/signal_vectors.txt
 	go run ./tools/pairvectors -mode verify-sign -in build/pair_sim_sign.bin -ref tests/vectors/pair_success_iq.bin
 	go run ./tools/signalvectors -mode check-message -in build/msg_pkmsg.bin -want 'Hallo vom Amiga'   # libsignal (the phone) decrypts what the core sent
 
@@ -208,17 +207,9 @@ build/pairing_test: $(PAIRING_TEST_SRC) proto/pairing.h proto/creds.h proto/pb.h
 .PHONY: inflate-test
 build/inflate_test: tests/inflate_test.c proto/inflate.c proto/inflate.h
 	@mkdir -p build
-	$(HOSTCC) $(HOST_CFLAGS) -fsanitize=address,undefined -Iproto tests/inflate_test.c proto/inflate.c -lz -o $@
+	$(HOSTCC) $(HOST_CFLAGS) -fsanitize=address,undefined -Iproto tests/inflate_test.c proto/inflate.c -o $@
 inflate-test: build/inflate_test
-	./build/inflate_test tests/vectors/inflate.txt tests/vectors/histsync_bootstrap.bin
-
-# history bootstrap parser (proto/histsync.c, docs/SIGNAL.md 7): whatsmeow's own HistorySync encoding streamed through inflate
-.PHONY: histsync-test
-build/histsync_test: tests/histsync_test.c proto/histsync.c proto/histsync.h proto/histfile.c proto/histfile.h proto/inflate.c proto/inflate.h proto/pb.h
-	@mkdir -p build
-	$(HOSTCC) $(HOST_CFLAGS) -fsanitize=address,undefined -Iproto tests/histsync_test.c proto/histsync.c proto/histfile.c proto/inflate.c -o $@
-histsync-test: build/histsync_test
-	./build/histsync_test tests/vectors/histsync_bootstrap.bin tests/vectors/histsync_vectors.txt
+	./build/inflate_test tests/vectors/inflate.txt
 
 # the local store (proto/store.c, docs/STORE.md): chats record file + append-only message log, files under build/
 .PHONY: store-test
@@ -244,12 +235,10 @@ build/signal_test: $(SIGNAL_TEST_SRC) proto/signal.h proto/prekeys.h proto/pb.h 
 
 .PHONY: signal-test signal-vectors
 signal-test: build/signal_test
-	./build/signal_test tests/vectors/signal_vectors.txt tests/vectors/histsync_vectors.txt
+	./build/signal_test tests/vectors/signal_vectors.txt
 
 signal-vectors:
 	go run ./tools/signalvectors > tests/vectors/signal_vectors.txt
-	go run ./tools/signalvectors -mode hist > tests/vectors/histsync_vectors.txt
-	go run ./tools/signalvectors -mode hist-zlib > tests/vectors/histsync_bootstrap.bin
 
 .PHONY: pairing-test pair-success-vector
 pair-success-vector:
@@ -271,7 +260,6 @@ host-test: build/x25519_test build/ed25519_test build/sha256_test build/aes_test
 	./build/blitaes_test
 	./build/blitgcm_test
 	$(MAKE) inflate-test
-	$(MAKE) histsync-test
 	$(MAKE) store-test
 	$(MAKE) nextkeys-test
 	$(MAKE) clientpayload-test
@@ -406,7 +394,7 @@ run: build/amiga/x25519bench
 PROBE_UNITY := bench/amiga/wa_probe_unity.c
 build/amiga/wa_probe.s: $(PROBE_UNITY) $(CRYPTO_SRC) $(PROBE_CORE) $(PROBE_PROTO) $(PROBE_HDR) ui/screen.c ui/screen.h ui/amiga13.h ui/gui.c ui/gui.h ui/font8.c ui/font8.h ui/ftext.c ui/ftext.h net/bsdsock_io.c net/bsdsock_io.h net/bsdsocket13.h bench/wa_probe_amiga.c
 	@mkdir -p build/amiga
-	$(VC) $(VCFLAGS) $(if $(filter 1,$(HISTSYNC)),-DWA_HISTSYNC) $(PROBE_INC) $(PROBE_UNITY) -o=$@
+	$(VC) $(VCFLAGS) $(PROBE_INC) $(PROBE_UNITY) -o=$@
 
 build/amiga/wa_probe: bench/amiga/startup_probe.s build/amiga/wa_probe.s crypto/m68k/fe16.s crypto/m68k/sha256.s crypto/m68k/aes.s crypto/m68k/mont.s
 	$(VASM) $(VASMFLAGS) -o $@ $<
@@ -518,21 +506,6 @@ amiga-gui: build/amiga/gui_demo
 
 run-gui: build/amiga/gui_demo
 	tools/run-fsuae.sh $< 150
-
-# the phone's history bootstrap offline (docs/SIGNAL.md 7): tests/vectors/histsync_bootstrap.bin as DH0:histsync.bin through
-# inflate + parser + SYS:tachyon.history + chat list, with the decryption timed on the same buffer; SYS:result.txt has the times
-build/amiga/histsync_demo.s: bench/amiga/histsync_demo_unity.c bench/amiga/histsync_demo.c proto/inflate.c proto/inflate.h proto/histsync.c proto/histsync.h proto/histfile.c proto/histfile.h ui/screen.c ui/gui.c ui/gui.h ui/font8.c ui/ftext.c crypto/ref/sha256.c crypto/ref/aes.c
-	@mkdir -p build/amiga
-	$(VC) $(VCFLAGS) bench/amiga/histsync_demo_unity.c -o=$@
-
-build/amiga/histsync_demo: bench/amiga/startup_histsync.s build/amiga/histsync_demo.s crypto/m68k/sha256.s crypto/m68k/aes.s
-	$(VASM) $(VASMFLAGS) -o $@ $<
-
-.PHONY: amiga-histsync run-histsync
-amiga-histsync: build/amiga/histsync_demo
-
-run-histsync: build/amiga/histsync_demo
-	EXTRA_FILES=tests/vectors/histsync_bootstrap.bin:histsync.bin tools/run-fsuae.sh $< 300
 
 # the local store on the A500 (docs/STORE.md): three starts against SYS:tachyon.chats/.msgs, times of flush and load
 build/amiga/store_demo.s: bench/amiga/store_demo_unity.c bench/amiga/store_demo.c proto/store.c proto/store.h ui/screen.c ui/gui.c ui/gui.h ui/font8.c ui/ftext.c
