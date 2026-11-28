@@ -322,6 +322,7 @@ static void store_start(void)
     store_on = 1;
     for (sc = 0; sc < (int)st->n; sc++) {
         const store_chat *c = &st->chat[sc]; char jid[GUI_JID_MAX];
+        if (store_chat_nameonly(st, sc)) continue;                       /* after "Alle Chats l\xF6schen": only the name is kept, no list entry */
         if (is_self(c->user, 0) || (c->lid[0] && is_self(c->lid, 1))) { g = gui_find_chat(self_jid); if (g < 0) g = gui_add_chat(self_jid, "Du"); }
         else {
             store_chat_jid(st, sc, jid, sizeof jid);
@@ -342,7 +343,7 @@ static int chat_for(const char *user, int lid, const char *pushname);
 static void seed_chats(void)
 {
     uint32_t i;
-    if (creds.jid_user[0]) { int g = gui_add_chat(self_jid, "Du"); store_bind(g, creds.jid_user, creds.lid_user, 0); }
+    if (creds.jid_user[0]) { int g = gui_add_chat(self_jid, "Du"); store_bind(g, creds.jid_user, creds.lid_user, "Du"); }
     if (chat_peer[0]) chat_for(chat_peer, 0, 0);
     if (sessions) for (i = 0; i < sessions->n; i++)                      /* a LID-only entry (number unknown) waits for its first text */
         if (!sessions->e[i].lid || sessions->e[i].alt[0] || is_self(sessions->e[i].user, 1)) chat_for(sessions->e[i].user, sessions->e[i].lid, 0);
@@ -361,7 +362,7 @@ static void wipe_history(void)
     for (i = 0; i < 8; i++) sent[i].msg_id[0] = 0;
     for (i = 0; i < 4; i++) { outq[i].gui_id = 0; outq[i].st_chat = -1; }
     sending_gui_id = 0; sending_st_chat = -1;
-    if (creds.jid_user[0]) { int g = gui_add_chat(self_jid, "Du"); store_bind(g, creds.jid_user, creds.lid_user, 0); }   /* the list starts empty but for "Du" */
+    if (creds.jid_user[0]) { int g = gui_add_chat(self_jid, "Du"); store_bind(g, creds.jid_user, creds.lid_user, "Du"); }   /* the list starts empty but for "Du" */
     if (r < 0) wa_fmt(l, sizeof l, "Historie: Dateien nicht gel\xC3\xB6scht (%s)", store_errstr(r), 0);
     gui_conn_set(gui_conn_now, r < 0 ? l : "Historie gel\xC3\xB6scht");
     wa_fmt(l, sizeof l, "store: chats wiped by the user (store_wipe: %s), %u chats left", store_errstr(r), (uint32_t)gui_chat_count());
@@ -388,7 +389,7 @@ static const sig_entry *entry_for(const char *user)
 static int chat_for(const char *user, int lid, const char *pushname)
 {
     char jid[GUI_JID_MAX]; int c; const sig_entry *e;
-    if (is_self(user, lid)) { c = gui_find_chat(self_jid); if (c < 0) c = gui_add_chat(self_jid, "Du"); store_bind(c, creds.jid_user, creds.lid_user, 0); return c; }
+    if (is_self(user, lid)) { c = gui_find_chat(self_jid); if (c < 0) c = gui_add_chat(self_jid, "Du"); store_bind(c, creds.jid_user, creds.lid_user, "Du"); return c; }
     wa_fmt(jid, sizeof jid, "%s@%s", user, lid ? "lid" : "s.whatsapp.net");
     c = gui_find_chat(jid);
     e = entry_for(user);
