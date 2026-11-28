@@ -262,6 +262,9 @@ static const sig_entry *entry_for(const char *user)
  * chat of either address, a new chat is keyed by the entry's canonical address (live run 16: a contact whose session
  * was stored under the LID appeared twice once the core reported the texts under the number). A pushname replaces
  * the number as the name once seen */
+/* The list shows the name, else the phone number, never a LID (the user's rule, live run 17): a chat keyed by a LID
+ * whose number is still unknown is labelled "Kontakt" until a pushname or the number arrives. chat_lidkey marks it. */
+static UBYTE chat_lidkey[GUI_MAX_CHATS];
 static int chat_for(const char *user, int lid, const char *pushname)
 {
     char jid[GUI_JID_MAX]; int c; const sig_entry *e;
@@ -273,10 +276,17 @@ static int chat_for(const char *user, int lid, const char *pushname)
         wa_fmt(jid, sizeof jid, "%s@%s", e->user, e->lid ? "lid" : "s.whatsapp.net");
         c = gui_find_chat(jid);
         if (c < 0 && e->alt[0]) { char alt[GUI_JID_MAX]; wa_fmt(alt, sizeof alt, "%s@%s", e->alt, e->lid ? "s.whatsapp.net" : "lid"); c = gui_find_chat(alt); }
-        user = e->user;                                                  /* a new chat is keyed by the canonical address */
+        if (!e->lid || !e->alt[0]) { user = e->user; lid = e->lid; }    /* a new chat is keyed by the canonical address */
+        else { user = e->alt; lid = 0; }                                 /* a LID entry with a known number: the number is the key */
+        if (c < 0) wa_fmt(jid, sizeof jid, "%s@%s", user, lid ? "lid" : "s.whatsapp.net");
     }
-    if (c < 0) { c = gui_add_chat(jid, pushname && *pushname ? pushname : user); if (c >= 0) chat_named[c] = pushname && *pushname; }
-    else if (pushname && *pushname && !chat_named[c]) { gui_set_chat_name(c, pushname); chat_named[c] = 1; }
+    if (c < 0) {
+        c = gui_add_chat(jid, pushname && *pushname ? pushname : lid ? "Kontakt" : user);
+        if (c >= 0) { chat_named[c] = pushname && *pushname; chat_lidkey[c] = (UBYTE)(lid && !chat_named[c]); }
+        return c;
+    }
+    if (pushname && *pushname && !chat_named[c]) { gui_set_chat_name(c, pushname); chat_named[c] = 1; chat_lidkey[c] = 0; }
+    else if (!lid && chat_lidkey[c]) { gui_set_chat_name(c, user); chat_lidkey[c] = 0; }   /* the number became known: it replaces "Kontakt" */
     return c;
 }
 /* ---- the local history (docs/SIGNAL.md 7.3): SYS:tachyon.history holds what the phone's bootstrap delivered (proto/histfile.h);
@@ -557,7 +567,8 @@ static int gui_start(void)
     wa_fmt(self_jid, sizeof self_jid, "%s@s.whatsapp.net", creds.jid_user[0] ? creds.jid_user : "0");
     if (creds.jid_user[0]) gui_add_chat(self_jid, "Du");
     if (chat_peer[0]) chat_for(chat_peer, 0, 0);
-    if (sessions) for (i = 0; i < sessions->n; i++) chat_for(sessions->e[i].user, sessions->e[i].lid, 0);
+    if (sessions) for (i = 0; i < sessions->n; i++)                   /* one entry per device; a LID-only entry (number unknown) waits for its first text */
+        if (!sessions->e[i].lid || sessions->e[i].alt[0] || is_self(sessions->e[i].user, 1)) chat_for(sessions->e[i].user, sessions->e[i].lid, 0);
     load_history();                                                      /* the chats and texts of the phone's bootstrap (SYS:tachyon.history) */
     gui_set_connection(GUI_CONN_CONNECTING, "Schl\xC3\xBCssel werden berechnet ...");   /* UTF-8: gui_set_connection converts to Latin-1 (live run 9 showed "Schl?ssel") */
     gui_redraw_all();
