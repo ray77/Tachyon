@@ -42,6 +42,8 @@
 #include "../proto/prekeys.h"
 #include "../proto/nextkeys.h"
 #include "../proto/signal.h"
+#include "../proto/histsync.h"
+#include "../proto/histfile.h"
 #include "../ui/screen.h"
 #include "../ui/gui.h"
 
@@ -275,6 +277,105 @@ static int chat_for(const char *user, int lid, const char *pushname)
     else if (pushname && *pushname && !chat_named[c]) { gui_set_chat_name(c, pushname); chat_named[c] = 1; }
     return c;
 }
+/* ---- the local history (docs/SIGNAL.md 7.3): SYS:tachyon.history holds what the phone's bootstrap delivered (proto/histfile.h);
+ * loaded at every start into the chat list, written when a bootstrap has been parsed (on_history). Its chats are keyed like
+ * chat_for's: the phone number form (the parser puts pnJID first), so live texts land in the same chat. */
+#define HISTORY_FILE "SYS:tachyon.history"
+#define HISTORY_TMP  "SYS:tachyon.history.tmp"
+#define HISTORY_BUF  (HF_ALL_MAX + 4096)                                 /* a file grown by appended records loads its first 35 KB */
+static uint32_t hist_loaded_chats, hist_loaded_msgs, hist_load_ms, hist_write_ms, hist_newest_ts; static int hist_newest_chat = -1;
+static int hist_chat_idx[HS_MAX_CHATS + 32];                             /* file chat index -> GUI chat */
+static int hist_chat(const char *jid, const char *name)
+{
+    int c = gui_find_chat(jid); char user[GUI_JID_MAX]; uint32_t i;
+    if (c >= 0) { if (name[0] && !chat_named[c]) { gui_set_chat_name(c, name); chat_named[c] = 1; } return c; }
+    for (i = 0; jid[i] && jid[i] != '@' && i + 1 < sizeof user; i++) user[i] = jid[i];
+    user[i] = 0;
+    c = gui_add_chat(jid, name[0] ? name : user);
+    if (c >= 0) chat_named[c] = name[0] != 0;
+    return c;
+}
+static int hf_cb_chat(void *ctx, uint32_t idx, const char *jid, const char *alt, const char *name, uint32_t ts, int grp, int arch, int src)
+{
+    (void)ctx; (void)alt; (void)grp; (void)arch; (void)src;
+    if (idx >= sizeof hist_chat_idx / sizeof hist_chat_idx[0]) return 0;
+    hist_chat_idx[idx] = hist_chat(jid, name);
+    if (hist_chat_idx[idx] >= 0) { hist_loaded_chats++; if (ts >= hist_newest_ts) { hist_newest_ts = ts; hist_newest_chat = hist_chat_idx[idx]; } }
+    return 1;
+}
+static int hf_cb_msg(void *ctx, uint32_t idx, uint32_t ts, int from_me, int kind, const char *text, uint32_t len)
+{
+    (void)ctx; (void)kind;
+    if (idx >= sizeof hist_chat_idx / sizeof hist_chat_idx[0] || hist_chat_idx[idx] < 0) return 1;
+    if (gui_add_message(hist_chat_idx[idx], from_me, ts, text, (int)len, GUI_ST_READ)) hist_loaded_msgs++;
+    return 1;
+}
+/* history messages are read: clear the unread marks they raised, show the newest chat */
+static void hist_settle(uint32_t nchats)
+{
+    uint32_t i; int cur = gui_current_chat();
+    for (i = 0; i < nchats && i < sizeof hist_chat_idx / sizeof hist_chat_idx[0]; i++) if (hist_chat_idx[i] >= 0) gui_select_chat(hist_chat_idx[i]);
+    if (hist_newest_chat >= 0) gui_select_chat(hist_newest_chat); else if (cur >= 0) gui_select_chat(cur);
+}
+static void load_history(void)
+{
+    uint8_t *buf; LONG n; uint32_t t0 = now_ms(); int rc; hf_reader rd; char l[200];
+    hist_loaded_chats = hist_loaded_msgs = 0; hist_newest_ts = 0; hist_newest_chat = -1;
+    buf = (uint8_t *)AllocMem(HISTORY_BUF, MEMF_ANY);
+    if (!buf) { log_line(0, "history: no memory to load SYS:tachyon.history"); return; }
+    n = read_file(HISTORY_FILE, buf, HISTORY_BUF);
+    if (n <= 0) n = read_file(HISTORY_TMP, buf, HISTORY_BUF);            /* a crash between the write and the rename */
+    if (n <= 0) { FreeMem(buf, HISTORY_BUF); log_line(0, "history: no SYS:tachyon.history yet (the phone sends the bootstrap once, right after pairing)"); return; }
+    rd.ctx = 0; rd.chat = hf_cb_chat; rd.msg = hf_cb_msg;
+    rc = hf_read(buf, (uint32_t)n, &rd);
+    FreeMem(buf, HISTORY_BUF);
+    if (rc < 0) { log_line(0, "history: SYS:tachyon.history is not a history file (version byte), ignored"); return; }
+    hist_settle(hist_loaded_chats);
+    hist_load_ms = now_ms() - t0;
+    wa_fmt(l, sizeof l, "history: SYS:tachyon.history loaded in %u ms: %u bytes, %u records, %u chats and %u messages into the chat list (%u chats now)", hist_load_ms, (uint32_t)n, (uint32_t)rc, hist_loaded_chats, hist_loaded_msgs, (uint32_t)gui_chat_count());
+    log_line(0, l);
+}
+/* the core's hooks: memory for the bootstrap's window, parser and result (~64 KB, any RAM, for the duration), the status
+ * line while it runs, the result into the file and the chat list */
+static uint32_t hist_mem_peak, hist_mem_now;
+static void *hist_alloc(void *ctx, uint32_t n) { void *p = AllocMem(n, MEMF_ANY | MEMF_CLEAR); (void)ctx; if (p) { hist_mem_now += n; if (hist_mem_now > hist_mem_peak) hist_mem_peak = hist_mem_now; } return p; }
+static void hist_free(void *ctx, void *p, uint32_t n) { (void)ctx; FreeMem(p, n); hist_mem_now -= n; }
+static void on_progress(void *ctx, int phase, uint32_t pct)
+{
+    char l[64]; (void)ctx;
+    if (!gui_on) return;
+    if (phase == WA_HIST_DECRYPT) gui_set_connection(GUI_CONN_ONLINE, "Verlauf: entschlÃ¼sseln ...");
+    else if (phase == WA_HIST_PARSE) { wa_fmt(l, sizeof l, "Verlauf %u %%", pct); gui_set_connection(GUI_CONN_ONLINE, l); }
+    else gui_set_connection(GUI_CONN_ONLINE, pct ? "Verlauf geladen" : "web.whatsapp.com, Noise XX, online");
+}
+static void on_history(void *ctx, const struct hs_result *r, uint32_t sync_type, uint32_t d_ms)
+{
+    uint8_t *img; uint32_t n = 0, i, k, t0 = now_ms(), fed = 0; BPTR f; char l[200]; (void)ctx; (void)sync_type;
+    /* 1. the file: one image (<= 31 KB), one Write; .tmp, delete, rename like the session record */
+    img = (uint8_t *)AllocMem(HF_ALL_MAX, MEMF_ANY);
+    if (img && (n = hf_write_all(img, HF_ALL_MAX, r)) != 0) {
+        f = Open((STRPTR)HISTORY_TMP, MODE_NEWFILE);
+        if (!f) log_line(0, "history: cannot write SYS:tachyon.history.tmp");
+        else if (Write(f, img, n) != (LONG)n) { Close(f); log_line(0, "history: short write"); }
+        else { Close(f); DeleteFile((STRPTR)HISTORY_FILE); if (!Rename((STRPTR)HISTORY_TMP, (STRPTR)HISTORY_FILE)) log_line(0, "history: rename failed"); }
+    } else log_line(0, img ? "history: the result does not fit the file image" : "history: no memory for the file image, not written");
+    if (img) FreeMem(img, HF_ALL_MAX);
+    hist_write_ms = now_ms() - t0;
+    /* 2. the chat list: every kept chat with its messages, as the loader does it */
+    t0 = now_ms(); hist_newest_ts = 0; hist_newest_chat = -1;
+    for (i = 0; i < r->n_chats && i < HS_MAX_CHATS; i++) {
+        const hs_chat *c = &r->chat[i]; int g = hist_chat(c->jid, c->name);
+        hist_chat_idx[i] = g;
+        if (g < 0) continue;
+        if (c->last_ts >= hist_newest_ts) { hist_newest_ts = c->last_ts; hist_newest_chat = g; }
+        for (k = 0; k < c->n; k++) if (gui_add_message(g, c->m[k].from_me, c->m[k].ts, c->m[k].text, c->m[k].len, GUI_ST_READ)) fed++;
+    }
+    if (gui_on) hist_settle(r->n_chats);
+    wa_fmt(l, sizeof l, "history: parsed in %T s (buffers %u bytes peak), %s %u bytes in %u ms, %u chats and %u messages into the chat list (%u chats now) in %u ms", d_ms, hist_mem_peak,
+           n ? "SYS:tachyon.history written:" : "not written,", n, hist_write_ms, r->n_chats, fed, (uint32_t)gui_chat_count(), now_ms() - t0);
+    log_line(0, l);
+}
+
 static void remember_sent(const char *msg_id, ULONG gui_id) { scpy(sent[sent_next & 7].msg_id, msg_id, sizeof sent[0].msg_id); sent[sent_next & 7].gui_id = gui_id; sent_next++; }
 static ULONG lookup_sent(const char *msg_id) { int i; for (i = 0; i < 8; i++) if (sent[i].msg_id[0] && str_eq(sent[i].msg_id, msg_id)) return sent[i].gui_id; return 0; }
 
@@ -404,6 +505,7 @@ static int gui_start(void)
     if (creds.jid_user[0]) gui_add_chat(self_jid, "Du");
     if (chat_peer[0]) chat_for(chat_peer, 0, 0);
     if (sessions) for (i = 0; i < sessions->n; i++) chat_for(sessions->e[i].user, sessions->e[i].lid, 0);
+    load_history();                                                      /* the chats and texts of the phone's bootstrap (SYS:tachyon.history) */
     gui_set_connection(GUI_CONN_CONNECTING, "Schl\xC3\xBCssel werden berechnet ...");   /* UTF-8: gui_set_connection converts to Latin-1 (live run 9 showed "Schl?ssel") */
     gui_redraw_all();
     fast_after_gui = AvailMem(MEMF_FAST);
@@ -625,6 +727,7 @@ int main(void)
                 io.sessions_loaded = 1;
                 logf1("sessions: SYS:tachyon.sessions loaded: %s%u sessions", "", sessions->n);
             }
+            io.hist_alloc = hist_alloc; io.hist_free = hist_free; io.on_history = on_history;   /* the phone's history bootstrap -> SYS:tachyon.history + chat list */
             n = read_file("SYS:chat.txt", ctext, sizeof ctext - 1);
             if (n > 0) {
                 uint32_t i = 0, k = 0, secs = 0;
@@ -648,6 +751,7 @@ int main(void)
     host_now = nowstr;
     if (pair_mode && gui_start() == 0) {
         io.on_state = on_state; io.on_time = on_time; io.on_text = on_text; io.on_sent = on_sent; io.on_ack = on_ack; io.chat_input_to = chat_input_to;
+        io.on_progress = on_progress;
     }
 
     /* offline part first: the three X25519 key pairs (~10 s on the 68000) while the stack starts in parallel */
@@ -700,6 +804,9 @@ int main(void)
             out(aline);
             wa_fmt(aline, sizeof aline, "LOGIN: server prekeys %u, uploaded %u, active %d at %u ms, stanzas %u, acks %u, messages %u, prekey generation %u ms\n",
                    io.server_prekeys, io.prekeys_uploaded, io.active_set, io.t_active, io.frames_after_login, io.acks_sent, io.messages_seen, io.d_prekeys);
+            out(aline);
+            wa_fmt(aline, sizeof aline, "HISTORY: loaded %u chats / %u messages from SYS:tachyon.history in %u ms; bootstraps received %u (%u chats, %u messages, parsed in %u ms, buffers %u bytes peak, file written in %u ms)\n",
+                   hist_loaded_chats, hist_loaded_msgs, hist_load_ms, io.hist_received, io.hist_chats, io.hist_msgs, io.d_history, hist_mem_peak, hist_write_ms);
             out(aline);
             wa_fmt(aline, sizeof aline, "MESSAGES: sent %u (server ack at %u ms, peer receipt at %u ms), received %u (last at %u ms), undecryptable %u, receipts %u, sessions started %u (last X3DH %u ms), encrypt %u ms, decrypt %u ms\n",
                    io.msgs_sent, io.t_msg_ack, io.t_msg_receipt, io.msgs_received, io.t_msg_received, io.msgs_failed, io.receipts_sent, io.sessions_started, io.d_session, io.d_encrypt, io.d_decrypt);
