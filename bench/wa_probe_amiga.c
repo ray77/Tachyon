@@ -516,6 +516,23 @@ static void on_text(void *ctx, const char *user, uint32_t device, int lid, const
     if (store_on && gui2store[chat] >= 0) store_add(st, gui2store[chat], 0, ts ? ts : now_unix(), STORE_ST_READ, STORE_SRC_LOCAL, STORE_KIND_TEXT, utf8, len, 0);
     notify_play();                                                       /* only live incoming texts, not lines loaded from the store */
 }
+/* a line our own phone sent to someone else (DeviceSentMessage copy, live run 24: it showed up under "Du"): an own
+ * bubble in the target chat, in the store as sent, no sound, no unread. The chat is created when needed (name from the
+ * store or the number, a LID resolves through the session entry, never shown); a group gets "Gruppe" (not decrypted yet). */
+static void on_own_text(void *ctx, const char *dest_user, int dest_kind, uint32_t ts, const char *utf8, uint32_t len)
+{
+    int chat; (void)ctx;
+    if (!gui_on) return;
+    if (dest_kind == WA_DEST_GROUP) {
+        char jid[GUI_JID_MAX]; wa_fmt(jid, sizeof jid, "%s@g.us", dest_user, 0);
+        chat = gui_find_chat(jid);
+        if (chat < 0) chat = gui_add_chat(jid, "Gruppe");
+        if (chat >= 0 && store_on && gui2store[chat] < 0) { int sc = store_chat_get(st, dest_user, "", 1); if (sc >= 0) { gui2store[chat] = (signed char)sc; if (st->chat[sc].name[0]) { gui_set_chat_name(chat, st->chat[sc].name); chat_named[chat] = 1; } } }
+    } else chat = chat_for(dest_user, dest_kind == WA_DEST_LID, 0);
+    if (chat < 0) { log_line(0, "gui: chat list full (32), own line not shown"); return; }
+    if (!gui_add_message(chat, 1, ts ? ts : now_unix(), utf8, (int)len, GUI_ST_SENT)) log_line(0, "gui: message store full, own line not shown");
+    if (store_on && gui2store[chat] >= 0) store_add(st, gui2store[chat], 1, ts ? ts : now_unix(), STORE_ST_SENT, STORE_SRC_LOCAL, STORE_KIND_TEXT, utf8, len, 0);
+}
 static void on_sent(void *ctx, const char *user, uint32_t device, int lid, const char *text, const char *msg_id, int ok)
 {
     ULONG gid = sending_gui_id; int sc = sending_st_chat; uint32_t sref = sending_st_ref; (void)ctx; (void)device;
@@ -888,7 +905,7 @@ int main(void)
     /* the chat interface (pair/login mode): screen and GUI before the key computation; the core reports into it */
     host_now = nowstr;
     if (pair_mode && gui_start() == 0) {
-        io.on_state = on_state; io.on_time = on_time; io.on_text = on_text; io.on_sent = on_sent; io.on_ack = on_ack; io.chat_input_to = chat_input_to;
+        io.on_state = on_state; io.on_time = on_time; io.on_text = on_text; io.on_own_text = on_own_text; io.on_sent = on_sent; io.on_ack = on_ack; io.chat_input_to = chat_input_to;
     }
 
     /* offline part first: the three X25519 key pairs (~10 s on the 68000) while the stack starts in parallel */
