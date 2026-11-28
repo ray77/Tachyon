@@ -122,6 +122,7 @@ static ULONG  today_day;            /* days since 1970 of "today" in local time,
 static int    text_mode = GUI_TEXT_FAST, scroll_mode = GUI_SCROLL_BLIT, last_scrolled;
 static int    focus;                /* 0 list, 1 input */
 static int    help_open, help_dirty, esc_armed, insert_mode = 1;
+static int    wipe_ask;             /* the help shows "Historie l\xF6schen? J/N" and waits for the answer */
 static int    hdr_dirty, list_dirty_all, conv_dirty, input_dirty, status_dirty;
 static int    conv_full;            /* the conversation needs a full layout (status/day/scroll changed, rows dropped) */
 static int    list_top, conv_scroll;
@@ -1064,8 +1065,11 @@ static const char *help_lines[] = {
     "Esc            Eingabe l\xF6schen, zweimal: Beenden",
     "Amiga+Q        Beenden",
     "F1 / Help      diese Hilfe (jede Taste schlie\xDFt sie)",
+    "L              Historie l\xF6schen (Chats + Nachrichten)",   /* the last line is the button */
     0
 };
+#define HELP_LINE_Y(i) (HELP_Y + 2 + 8 * ((i) + 2))
+static int help_count(void) { int n = 0; while (help_lines[n]) n++; return n; }
 
 static void draw_help(void)
 {
@@ -1078,10 +1082,14 @@ static void draw_help(void)
     cells_puts(HELP_COL + 2, "Tachyon - Tasten", P_BLACK, P_GREEN, FTEXT_BOLD, COLS);
     flush_cells(SLOT_HELP, HELP_COL + 1, HELP_COLS - 2, HELP_Y + 2);
     for (i = 0; i < n; i++) {
-        y = HELP_Y + 2 + 8 * (i + 2);
-        cells_clear(HELP_COL + 1, HELP_COLS - 2, P_SEL);
-        cells_puts(HELP_COL + 2, help_lines[i], P_WHITE, P_SEL, 0, HELP_COL + HELP_COLS - 1);
-        { int k; for (k = HELP_COL + 2; k < HELP_COL + 2 + HELP_KEYW; k++) cell_fg[k] = P_GREEN; }   /* the key column */
+        int button = (i == n - 1), bg = button ? (wipe_ask ? P_RED : P_SEP) : P_SEL;
+        y = HELP_LINE_Y(i);
+        cells_clear(HELP_COL + 1, HELP_COLS - 2, bg);
+        if (button && wipe_ask) cells_puts(HELP_COL + 2, "Historie l\xF6schen? J = ja, jede andere Taste = nein", P_WHITE, bg, FTEXT_BOLD, HELP_COL + HELP_COLS - 1);
+        else {
+            cells_puts(HELP_COL + 2, help_lines[i], P_WHITE, bg, 0, HELP_COL + HELP_COLS - 1);
+            { int k; for (k = HELP_COL + 2; k < HELP_COL + 2 + HELP_KEYW; k++) cell_fg[k] = P_GREEN; }   /* the key column */
+        }
         flush_cells(SLOT_HELP + 1 + i, HELP_COL + 1, HELP_COLS - 2, y);
     }
     help_dirty = 0;
@@ -1091,7 +1099,7 @@ static void help_close(void)
 {
     int n = 0, y0, y1;
     while (help_lines[n]) n++;
-    help_open = 0;
+    help_open = 0; wipe_ask = 0;
     y0 = HELP_Y; y1 = HELP_Y + 8 * (n + 3) + 4;
     conv_invalidate((int)((ULONG)(y0 - CONV_Y0) / (ULONG)row_h), (int)((ULONG)(y1 - CONV_Y0 + row_h - 1) / (ULONG)row_h));   /* the box lies inside the conversation pane (unsigned: no __divs) */
 }
@@ -1259,7 +1267,16 @@ int gui_pump(LONG key)
     int shift = (qual & SCR_QUAL_SHIFT) != 0, amiga = (qual & SCR_QUAL_AMIGA) != 0;
     action_chat = -1;
     if (key == SCR_KEY_TIMEOUT) return GUI_ACT_NONE;
-    if (help_open) { help_close(); return GUI_ACT_NONE; }
+    if (help_open) {                                                               /* the help swallows every key; L (or a click on its last line) asks, J wipes */
+        if (wipe_ask) { help_close(); return (key == 'j' || key == 'J') ? GUI_ACT_WIPE_HISTORY : GUI_ACT_NONE; }
+        if (key == 'l' || key == 'L') { wipe_ask = 1; help_dirty = 1; return GUI_ACT_NONE; }
+        if (key == SCR_KEY_MOUSE) {
+            WORD mx, my; int by = HELP_LINE_Y(help_count() - 1);
+            scr_last_mouse(&mx, &my);
+            if (mx >= HELP_COL * 8 && mx < (HELP_COL + HELP_COLS) * 8 && my >= by && my < by + 8) { wipe_ask = 1; help_dirty = 1; return GUI_ACT_NONE; }
+        }
+        help_close(); return GUI_ACT_NONE;
+    }
     if (key == SCR_KEY_MOUSE) {                                                    /* left click: a list entry picks the chat, the input field takes the focus */
         WORD mx, my; scr_last_mouse(&mx, &my);
         if (mx >= 0 && mx < LIST_COLS * 8 && my >= LIST_Y0 && my < LIST_Y0 + LIST_VISIBLE * LIST_ENTRY_H) {
@@ -1344,6 +1361,19 @@ int gui_take_outgoing(char *utf8, int cap)
 int gui_input_length(void) { return input_len; }
 int gui_focus(void) { return focus; }
 int gui_help_visible(void) { return help_open; }
+
+void gui_clear_all(void)
+{
+    int i;
+    mhead = mcount = 0; thead = ttail = 0; dropped = 0;                 /* the arena: descriptors and text ring (ids stay monotonic) */
+    for (i = 0; i < GUI_MAX_CHATS; i++) chats[i].used = 0;
+    nchats = 0; cur_chat = -1; list_top = 0; conv_scroll = 0;
+    conv_id = 0; conv_len = 0;
+    focus = 0; help_open = 0; wipe_ask = 0; esc_armed = 0;
+    input_len = cursor = input_win = 0; outgoing_len = 0; action_chat = -1;
+    conv_invalidate(0, conv_rows - 1);                                  /* also under a help box */
+    hdr_dirty = list_dirty_all = conv_dirty = input_dirty = status_dirty = 1; conv_full = 1;
+}
 
 /* ---- init ------------------------------------------------------------------------------------------------------------ */
 int gui_init(void *arena, ULONG size)

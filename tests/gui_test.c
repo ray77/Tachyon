@@ -355,6 +355,38 @@ int main(int argc, char **argv)
     gui_redraw_dirty();
     CHECK(row_has(0, 238, 20, "weitere"), "list footer shows 'weitere': '%s'", row_text(0, 238, 20));
 
+    /* ---- help: the "Historie l\xF6schen" button (L or a click), the J/N question, GUI_ACT_WIPE_HISTORY, gui_clear_all ---- */
+    {
+        int act, by = 32 + 2 + 8 * (10 + 2);                               /* HELP_LINE_Y of the 11th help line (index 10) */
+        key(SCR_KEY_RAW | 0x50); gui_redraw_dirty();
+        CHECK(gui_help_visible() && row_has(23, by, 55, "Historie l\xF6schen"), "wipe button is the last help line: '%s'", row_text(23, by, 55));
+        act = key('l'); gui_redraw_dirty();
+        CHECK(act == GUI_ACT_NONE && gui_help_visible() && row_has(23, by, 55, "J = ja"), "L asks for confirmation: '%s'", row_text(23, by, 55));
+        act = key('n'); gui_redraw_dirty();
+        CHECK(act == GUI_ACT_NONE && !gui_help_visible() && gui_chat_count() == GUI_MAX_CHATS, "N: no wipe, help closed");
+        key(SCR_KEY_RAW | 0x50); gui_redraw_dirty();
+        scr_host_set_mouse(23 * 8 + 40, by + 3); act = key(SCR_KEY_MOUSE); gui_redraw_dirty();
+        CHECK(act == GUI_ACT_NONE && gui_help_visible() && row_has(23, by, 55, "J = ja"), "click on the button asks: '%s'", row_text(23, by, 55));
+        scr_host_set_mouse(23 * 8 + 40, by - 20); act = key(SCR_KEY_MOUSE);
+        CHECK(act == GUI_ACT_NONE && !gui_help_visible(), "a click elsewhere closes the help like any key");
+        gui_redraw_dirty();
+        key(SCR_KEY_RAW | 0x50); key('L'); act = key('J');
+        CHECK(act == GUI_ACT_WIPE_HISTORY && !gui_help_visible(), "L, J: GUI_ACT_WIPE_HISTORY (%d)", act);
+        key(SCR_KEY_RAW | 0x50); key('L'); act = key(SCR_KEY_RAW | 0x50);
+        CHECK(act == GUI_ACT_NONE && !gui_help_visible(), "L, F1: no wipe");
+        type_text("noch da");
+        gui_clear_all(); gui_redraw_dirty();
+        gui_stats(&st);
+        CHECK(gui_chat_count() == 0 && st.chats == 0 && st.msgs == 0 && st.text_used == 0, "cleared: %u chats, %u msgs, %u text bytes", st.chats, st.msgs, st.text_used);
+        CHECK(gui_current_chat() == -1 && gui_focus() == 0 && gui_input_length() == 0 && !gui_help_visible(), "cleared: no chat, list focus, empty input");
+        CHECK(!screen_has("Kontakt 31") && !screen_has("kurz"), "cleared: list and conversation empty on screen");
+        shot("cleared");
+        CHECK(gui_add_chat("4915112345678@s.whatsapp.net", "Du") == 0 && gui_chat_count() == 1, "a chat can be added again");
+        CHECK(gui_add_message(0, 1, base + 9100, "neu", 3, GUI_ST_READ) != 0 && gui_chat_messages(0) == 1, "a message can be stored again");
+        gui_select_chat(0); gui_redraw_dirty();
+        CHECK(row_has(22, CONV_Y(CONV_LAST), 58, "neu"), "the new message shows: '%s'", row_text(22, CONV_Y(CONV_LAST), 58));
+    }
+
     gui_stats(&st);
     printf("drawn: %u cell rows, %u scrolls, %u scr calls, %u Text() chars\n", st.rows_drawn, st.scrolls, scr_host_calls(), scr_host_chars());
     scr_close();

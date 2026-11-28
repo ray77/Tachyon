@@ -37,6 +37,8 @@
 #define GUI_ACT_SEND   1            /* text composed for gui_action_chat(): fetch it with gui_take_outgoing */
 #define GUI_ACT_QUIT   2            /* Amiga-Q or Esc twice */
 #define GUI_ACT_SWITCH 3            /* the user selected another chat (gui_action_chat()) */
+#define GUI_ACT_WIPE_HISTORY 4      /* the user confirmed "Historie l\xF6schen" in the help (L, then J): the caller wipes its
+                                     * files and calls gui_clear_all() */
 
 /* text/scroll paths (gui_set_text_mode / gui_set_scroll_mode), measured in the demo */
 #define GUI_TEXT_FAST   1           /* own renderer into the planes (ui/ftext.c) */
@@ -82,6 +84,9 @@ int   gui_take_outgoing(char *utf8, int cap);               /* composed text as 
 int   gui_input_length(void);                               /* characters in the input line */
 int   gui_focus(void);                                      /* 0 chat list, 1 input line */
 int   gui_help_visible(void);
+/* forgets every chat and message (arena and text ring reset), closes the help, focus on the (empty) list; the
+ * list and the conversation are repainted on the next redraw. The caller starts over with gui_add_chat. */
+void  gui_clear_all(void);
 
 /* ---- view ----------------------------------------------------------------------------------------- */
 int   gui_redraw_dirty(void);                               /* paints what changed; returns the cell rows painted */

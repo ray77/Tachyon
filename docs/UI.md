@@ -194,7 +194,7 @@ Die Chat-Oberfläche des Clients auf dem Hires-Schirm aus dem vorigen Abschnitt:
 - **Gespräch** (rechts, 57 Spalten, 20 Zeilen à 10 px): Sprechblasen mit Zeilenumbruch bei 44 Zeichen (Wortgrenzen, harte Trennung bei Überlänge, `\n` wird beachtet), höchstens 46 Zellen breit. Eingehende Blasen links auf Pen 5, eigene rechts auf Pen 4 (WhatsApp-Dunkelgrün). Form (gewählt 2026-11-28 aus vier gerenderten Varianten, `make gui-bubbles`): Ecken um 4 Pixel abgerundet, eine 8 × 4 Pixel lange Spitze an der oberen Außenecke (links bei eingehenden, rechts bei eigenen), eine Pixelzeile Luft über und unter dem Text und geglättete Kanten (ein Zwischenton je Treppenstufe). Details unter „Zeichnen“. In der letzten Zeile (oder einer eigenen Fußzeile, wenn kein Platz) die Uhrzeit `HH:MM` und bei eigenen Nachrichten der Status: Uhr (ausstehend), ✓ (gesendet), ✓✓ (zugestellt), ✓✓ blau (gelesen), `!` rot (fehlgeschlagen). Zwischen Tagen eine Datumspille (`Heute`, `Gestern`, sonst `TT.MM.JJJJ`). Die Anzeige ist unten verankert; nach oben wird geblättert.
 - **Eingabe** (Pen 15, 21 px hoch): eine logische Zeile bis 400 Zeichen, dargestellt als Fenster von 2 × 55 Zeichen, das waagerecht mitläuft (`<` / `>` am Rand zeigen abgeschnittenen Text). Cursor als inverse Zelle, im Überschreibmodus gelb und mit `U` rechts unten. Ohne Fokus und leer steht der Platzhalter „Nachricht schreiben ...“.
 - **Statuszeile**: links der Verbindungstext aus `gui_set_connection` (36 Zeichen), in der Mitte die Tastenhinweise zum aktuellen Fokus (nach einem Esc „Esc nochmal: Beenden“), rechts die Uhr.
-- **Hilfe** (F1/Help): Kasten über dem Gespräch mit allen Tasten; jede Taste schließt ihn und wird verschluckt.
+- **Hilfe** (F1/Help): Kasten über dem Gespräch mit allen Tasten; jede Taste schließt ihn und wird verschluckt. Die letzte Zeile ist der Knopf „L  Historie löschen“ (Taste L oder Mausklick), der erst rot nachfragt (J = ja).
 
 Palette (`gui_palette`, 0x0RGB): 0 Schwarz, 1 `011` Gesprächshintergrund, 2 `EEE` Weiß, 3 `2D6` Grün, 4 `054` eigene Blase, 5 `223` Kopf/Blasen, 6 `ACB` Hellgrau, 7 `89A` Grau, 8 `112` Listenhintergrund, 9 `E55` Rot, 10 `ED5` Gelb, 11 `5BE` Blau (gelesen), 12 `234` Auswahl/Hilfe, 13 `033` Kantenglättung eigene Blase, 14 `456` Rahmen, 15 `123` Eingabe. `gui_redraw_all` lädt sie; die `SCR_PAL_*`-Nummern aus `screen.h` gelten in der GUI nicht.
 
@@ -217,6 +217,7 @@ Palette (`gui_palette`, 0x0RGB): 0 Schwarz, 1 `011` Gesprächshintergrund, 2 `EE
 | Esc | Eingabe löschen; bei leerer Eingabe zweimal hintereinander: `GUI_ACT_QUIT` |
 | Amiga+Q | `GUI_ACT_QUIT` (Qualifier über `scr_last_qualifier`) |
 | F1, Help | Hilfe ein/aus |
+| L (in der Hilfe), oder Klick auf die letzte Hilfezeile | „Historie löschen“: die Zeile wird zur Rückfrage „Historie löschen? J = ja, jede andere Taste = nein“; J liefert `GUI_ACT_WIPE_HISTORY`, der Aufrufer löscht seine Dateien und ruft `gui_clear_all()`; jede andere Taste schließt die Hilfe ohne Folgen |
 
 Umlaute: `scr_wait_key` liefert unter deutscher Keymap ISO-8859-1-Codes, die Eingabe hält sie so; `gui_take_outgoing` kodiert nach UTF-8 (`ä` → `C3 A4`), der Test prüft den Rundweg.
 
@@ -236,6 +237,7 @@ Umlaute: `scr_wait_key` liefert unter deutscher Keymap ISO-8859-1-Codes, die Ein
 | `gui_redraw_dirty()` → gezeichnete Zellzeilen | nur Geändertes; `gui_redraw_all()` lädt die Palette und malt alles (Start, nach Fremdzeichnung) |
 | `gui_set_text_mode(GUI_TEXT_FAST/OS)`, `gui_set_scroll_mode(GUI_SCROLL_BLIT/CPU/REDRAW)` | Zeichenpfade (Messung unten); Default schnell + ScrollRaster |
 | `gui_set_bubble_style(radius, tail_len, tail_rows, tail_top)`, `gui_set_bubble_look(pad, aa)` | Blasenform (Default 4, 8, 4, oben; Luft und Glättung an); `make gui-bubbles` rendert Varianten nebeneinander (`build/gui-bubbles-vergleich.png`) |
+| `gui_clear_all()` | vergisst alle Chats und Nachrichten (Arena und Textring leer, IDs laufen weiter), schließt die Hilfe, Fokus auf die leere Liste; Liste und Gespräch werden beim nächsten Redraw neu gemalt. Für `GUI_ACT_WIPE_HISTORY`, danach `gui_add_chat` von vorn |
 | `gui_stats(&s)` | Nachrichten, Slots, Textring, Verworfenes, gezeichnete Zeilen, Scrolls |
 | `gui_utf8_to_latin1`, `gui_latin1_to_utf8` | die Konvertierungen, auch einzeln nutzbar |
 
@@ -307,7 +309,7 @@ Das Gespräch behält zusätzlich die zuletzt gemalte Zeilentabelle (Nachricht, 
 
 ### Messungen
 
-Host (`make gui-test`, Zähler statt Uhr): die Skriptsitzung mit 13 Zuständen malt 516 Zellzeilen (davon 5 Scrolls); der OS-Pfad brauchte für ein volles Bild 235 Aufrufe und 693 Zeichen durch `Text()`.
+Host (`make gui-test`, Zähler statt Uhr): die Skriptsitzung mit 14 Zuständen malt 516 Zellzeilen (davon 5 Scrolls); der OS-Pfad brauchte für ein volles Bild 235 Aufrufe und 693 Zeichen durch `Text()`.
 
 FS-UAE (A500 zyklengenau, 512 KiB Chip + 1 MiB Fast, `make run-gui`, DateStamp-Ticks à 20 ms, Wiederholungen gemittelt), 2026-11-28. Erst die Bausteine, dann die Oberfläche; die Oberflächenzahlen gelten für die gewählte Blasenform (Luft, Glättung, 20 Zeilen), in Klammern der Stand davor (eckig, 25 Zeilen à 8 px):
 
