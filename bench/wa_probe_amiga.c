@@ -244,14 +244,33 @@ static uint32_t clockstr_to_unix(const char *s)                      /* days fro
     return (era * 146097 + doe - 719468) * 86400UL + dig(s + 8, 2) * 3600UL + dig(s + 10, 2) * 60UL + dig(s + 12, 2);
 }
 static int is_self(const char *user, int lid) { return str_eq(user, creds.jid_user) || (lid && creds.lid_user[0] && str_eq(user, creds.lid_user)); }
-/* the chat for a sender/recipient: the self chat for our own number or LID, else "<user>@s.whatsapp.net" / "<lid>@lid";
- * a pushname replaces the number as the name once seen */
+/* the session entry that knows this address (its own or the device's other address), 0 when none */
+static const sig_entry *entry_for(const char *user)
+{
+    uint32_t i;
+    if (!sessions) return 0;
+    for (i = 0; i < sessions->n; i++)
+        if (str_eq(sessions->e[i].user, user) || (sessions->e[i].alt[0] && str_eq(sessions->e[i].alt, user))) return &sessions->e[i];
+    return 0;
+}
+/* the chat for a sender/recipient: the self chat for our own number or LID, else "<user>@s.whatsapp.net" / "<lid>@lid".
+ * One chat per device: a device known under two addresses (phone number and LID, sig_entry user/alt) maps to the
+ * chat of either address, a new chat is keyed by the entry's canonical address (live run 16: a contact whose session
+ * was stored under the LID appeared twice once the core reported the texts under the number). A pushname replaces
+ * the number as the name once seen */
 static int chat_for(const char *user, int lid, const char *pushname)
 {
-    char jid[GUI_JID_MAX]; int c;
+    char jid[GUI_JID_MAX]; int c; const sig_entry *e;
     if (is_self(user, lid)) { c = gui_find_chat(self_jid); return c >= 0 ? c : gui_add_chat(self_jid, "Du"); }
     wa_fmt(jid, sizeof jid, "%s@%s", user, lid ? "lid" : "s.whatsapp.net");
     c = gui_find_chat(jid);
+    e = c < 0 ? entry_for(user) : 0;
+    if (c < 0 && e) {                                                    /* the device's other address may already have a chat */
+        wa_fmt(jid, sizeof jid, "%s@%s", e->user, e->lid ? "lid" : "s.whatsapp.net");
+        c = gui_find_chat(jid);
+        if (c < 0 && e->alt[0]) { char alt[GUI_JID_MAX]; wa_fmt(alt, sizeof alt, "%s@%s", e->alt, e->lid ? "s.whatsapp.net" : "lid"); c = gui_find_chat(alt); }
+        user = e->user;                                                  /* a new chat is keyed by the canonical address */
+    }
     if (c < 0) { c = gui_add_chat(jid, pushname && *pushname ? pushname : user); if (c >= 0) chat_named[c] = pushname && *pushname; }
     else if (pushname && *pushname && !chat_named[c]) { gui_set_chat_name(c, pushname); chat_named[c] = 1; }
     return c;
