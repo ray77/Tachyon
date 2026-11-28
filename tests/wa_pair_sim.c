@@ -38,6 +38,7 @@ static int fails, checks;
 #define CHECK(c) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
 int wa_probe_sim_message_text(const uint8_t *p, uint32_t len, char *out, uint32_t cap, const uint8_t **utf8, uint32_t *utf8_len);
+const char *wa_probe_sim_message_dest(int *kind);
 
 /* ---- message_text: texts, wrappers and media placeholders of a waE2E.Message (field numbers: WAWebProtobufsE2E.proto) ---- */
 static void mt_check2(const uint8_t *msg, uint32_t len, int want_r, const char *want, const char *want_utf8, const char *what)
@@ -86,6 +87,24 @@ static void message_text_tests(void)
     pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 55, wrap, o.len);                       /* Message{viewOnceMessageV2} */
     pb_w_init(&o, wrap, sizeof wrap); pb_w_bytes(&o, 1, (const uint8_t *)"4917612345678@s.whatsapp.net", 28); pb_w_bytes(&o, 2, msg, m.len);   /* DeviceSentMessage */
     pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 31, wrap, o.len); mt_check(msg, m.len, 1, "<VIDEO>", "deviceSent(viewOnceV2(video))");
+    /* deviceSentMessage(31): destinationJid(1) names the chat our phone sent to; text (2) or a placeholder inside */
+    {   int k; const char *dst;
+        pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 1, (const uint8_t *)"Hallo Betty", 11);
+        pb_w_init(&o, wrap, sizeof wrap); pb_w_bytes(&o, 1, (const uint8_t *)"4915550001112@s.whatsapp.net", 28); pb_w_bytes(&o, 2, msg, m.len);
+        pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 31, wrap, o.len); mt_check(msg, m.len, 1, "Hallo Betty", "deviceSent(text) to a number");
+        dst = wa_probe_sim_message_dest(&k); CHECK(strcmp(dst, "4915550001112") == 0 && k == WA_DEST_NUMBER);
+        pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 3, (const uint8_t *)"Strand", 6);
+        pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 3, inner, w.len);
+        pb_w_init(&o, wrap, sizeof wrap); pb_w_bytes(&o, 1, (const uint8_t *)"123450000000099@lid", 19); pb_w_bytes(&o, 2, msg, m.len);
+        pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 31, wrap, o.len); mt_check(msg, m.len, 1, "<BILD> Strand", "deviceSent(image+caption) to a LID");
+        dst = wa_probe_sim_message_dest(&k); CHECK(strcmp(dst, "123450000000099") == 0 && k == WA_DEST_LID);
+        pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 1, (const uint8_t *)"an die Gruppe", 13);
+        pb_w_init(&o, wrap, sizeof wrap); pb_w_bytes(&o, 1, (const uint8_t *)"120363001122334455@g.us", 23); pb_w_bytes(&o, 2, msg, m.len);
+        pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 31, wrap, o.len); mt_check(msg, m.len, 1, "an die Gruppe", "deviceSent(text) to a group");
+        dst = wa_probe_sim_message_dest(&k); CHECK(strcmp(dst, "120363001122334455") == 0 && k == WA_DEST_GROUP);
+        pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 1, (const uint8_t *)"ohne Huelle", 11); mt_check(msg, m.len, 1, "ohne Huelle", "plain conversation resets the destination");
+        dst = wa_probe_sim_message_dest(&k); CHECK(dst[0] == 0);
+    }
     /* plain text still wins, unknown fields keep the diagnostic line, a protocol message its type */
     pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 1, (const uint8_t *)"Hallo", 5); mt_check(msg, m.len, 1, "Hallo", "conversation");
     pb_w_init(&w, inner, sizeof inner); pb_w_uint(&w, 1, 7);

@@ -1124,6 +1124,18 @@ static uint32_t text_latin1(char *dst, uint32_t cap, const uint8_t *s, uint32_t 
  * diagnostic line. 1 = text (or placeholder) found. */
 static const uint8_t *text_utf8; static uint32_t text_utf8_len;    /* the last text message_text found, as received (for on_text) */
 static uint8_t placeholder_utf8[320];
+static char dest_user[48]; static int dest_kind;                    /* deviceSentMessage(31).destinationJid(1) of the last message, "" = none */
+static void set_dest(const uint8_t *d, uint32_t l)
+{
+    uint32_t i, o = 0; const char *srv = 0;
+    for (i = 0; i < l && d[i] != '@' && o + 1 < sizeof dest_user; i++) { if (d[i] == ':') break; dest_user[o++] = (char)d[i]; }   /* user part, no device */
+    dest_user[o] = 0;
+    while (i < l && d[i] != '@') i++;
+    if (i < l) srv = (const char *)d + i + 1;
+    dest_kind = WA_DEST_NUMBER;
+    if (srv && l - (uint32_t)(srv - (const char *)d) >= 3 && srv[0] == 'l' && srv[1] == 'i' && srv[2] == 'd') dest_kind = WA_DEST_LID;
+    if (srv && l - (uint32_t)(srv - (const char *)d) >= 4 && srv[0] == 'g' && srv[1] == '.' && srv[2] == 'u' && srv[3] == 's') dest_kind = WA_DEST_GROUP;
+}
 static int media_placeholder(const char *tag, const uint8_t *d, uint32_t l, uint32_t text_field, char *out, uint32_t cap)
 {
     const uint8_t *q = d, *qe = d + l, *d2, *cap_p = 0; uint32_t f2, w2, v2, l2, cap_l = 0, i, o = 0;
@@ -1143,7 +1155,12 @@ static int audio_is_ptt(const uint8_t *d, uint32_t l)
 static int message_text(const uint8_t *p, uint32_t len, char *out, uint32_t cap, int depth)
 {
     const uint8_t *end = p + len, *d; uint32_t f, wire, v, l; char fields[64]; uint32_t fo = 0; int proto_type = -1;
+    if (depth == 0) { dest_user[0] = 0; dest_kind = WA_DEST_NUMBER; }
     while (pb_next(&p, end, &f, &wire, &v, &d, &l)) {
+        if (f == 31 && wire == PB_BYTES) {           /* DeviceSentMessage.destinationJid(1): the chat our own phone sent this to */
+            const uint8_t *q = d, *qe = d + l; uint32_t f2, w2, v2, l2; const uint8_t *d2;
+            while (pb_next(&q, qe, &f2, &w2, &v2, &d2, &l2)) if (f2 == 1 && w2 == PB_BYTES) set_dest(d2, l2);
+        }
         if (f == 1 && wire == PB_BYTES) { text_latin1(out, cap, d, l); text_utf8 = d; text_utf8_len = l; return 1; }
         if (f == 6 && wire == PB_BYTES) {
             const uint8_t *q = d, *qe = d + l; uint32_t f2, w2, v2, l2; const uint8_t *d2;
@@ -1303,7 +1320,12 @@ static int handle_message(const wab_node *n)
         wa_fmt(fromstr, sizeof fromstr, "%s:%u", rep_user, (uint32_t)from->jid.device);
         wa_fmt(line, sizeof line, "msg: %s in %T s (%u bytes plaintext): %s%s%s", have ? "TEXT" : "decrypted", io->d_decrypt, plen, have ? "\"" : "", text, have ? "\"" : ""); logl(line);
         if (have && io->chat_recv) io->chat_recv(io->ctx, fromstr, text);
-        if (have && io->on_text) { char pn[48]; io->on_text(io->ctx, rep_user, from->jid.device, rep_lid, wab_get_attr(n, "notify") ? attr_cstr(n, "notify", pn, sizeof pn) : "", dec_value(wab_get_attr(n, "t")), (const char *)text_utf8, text_utf8_len); }
+        if (have && dest_user[0] && !user_is_ours(dest_user) && io->on_own_text) {
+            /* our own phone's copy of a line it sent to someone else: our line in THAT chat, not a message from the phone */
+            wa_fmt(line, sizeof line, "msg: our own line, sent from the phone to %s (%s)", dest_user, dest_kind == WA_DEST_GROUP ? "group" : dest_kind == WA_DEST_LID ? "LID" : "number"); logl(line);
+            io->on_own_text(io->ctx, dest_user, dest_kind, dec_value(wab_get_attr(n, "t")), (const char *)text_utf8, text_utf8_len);
+        }
+        else if (have && io->on_text) { char pn[48]; io->on_text(io->ctx, rep_user, from->jid.device, rep_lid, wab_get_attr(n, "notify") ? attr_cstr(n, "notify", pn, sizeof pn) : "", dec_value(wab_get_attr(n, "t")), (const char *)text_utf8, text_utf8_len); }
         io->msgs_received++; io->t_msg_received = ms();
     }
     return send_receipt(n, user);
@@ -1806,6 +1828,7 @@ int wa_probe_sim_message_text(const uint8_t *p, uint32_t len, char *out, uint32_
     *utf8 = r ? text_utf8 : 0; *utf8_len = r ? text_utf8_len : 0;
     return r;
 }
+const char *wa_probe_sim_message_dest(int *kind) { *kind = dest_kind; return dest_user; }   /* after wa_probe_sim_message_text */
 /* Offline simulation entry points (tests/wa_pair_sim.c, make pair-sim): the transport is the caller's fake WebSocket
  * server, noise_transport_encrypt/decrypt are replaced by pass-through stubs at compile time, the TLS layer is skipped
  * (tunnel mode) and the Noise handshake is not run - everything from the first decrypted frame on is the real code. */

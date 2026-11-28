@@ -40,6 +40,9 @@ struct wa_creds; struct wa_prekeys; struct wa_nextkeys; struct sig_store;
 #define WA_CONN_CLOSED 6      /* WebSocket close sent */
 #define WA_CONN_ERROR  7      /* the run failed; detail = io->result */
 /* io->on_ack: the status of one of our messages */
+#define WA_DEST_NUMBER 0                 /* on_own_text dest_kind: NUMBER@s.whatsapp.net */
+#define WA_DEST_LID    1                 /* LID@lid */
+#define WA_DEST_GROUP  2                 /* ID@g.us (groups are not decrypted yet; only the copy of our own line arrives) */
 #define WA_MSG_SENT      1    /* the server's <ack class=message> */
 #define WA_MSG_DELIVERED 2    /* the peer's <receipt> (no type) */
 #define WA_MSG_READ      3    /* <receipt type=read> */
@@ -124,6 +127,11 @@ typedef struct wa_probe_io {
     void (*on_state)(void *ctx, int state, const char *detail);             /* WA_CONN_*; detail: the log's short English note */
     void (*on_time)(void *ctx, uint32_t unix_seconds);                      /* the server's clock: a stanza's t= attribute */
     void (*on_text)(void *ctx, const char *user, uint32_t device, int lid, const char *pushname, uint32_t ts, const char *utf8, uint32_t len);
+    /* a message WE sent from another of our own devices (the phone), delivered to this device as a copy: a
+       deviceSentMessage(31) whose destinationJid(1) is not our own chat. dest_user is the recipient (number, LID or
+       group id, dest_kind says which), utf8 the text or media placeholder. Shown as our own line in that chat, not as
+       a message from the phone. 0 = such copies go to on_text as before (sender = our phone). */
+    void (*on_own_text)(void *ctx, const char *dest_user, int dest_kind, uint32_t ts, const char *utf8, uint32_t len);
                                                                             /* a decrypted text as received (UTF-8, not NUL terminated); pushname = notify attribute or "" */
     void (*on_sent)(void *ctx, const char *user, uint32_t device, int lid, const char *text, const char *msg_id, int ok);
                                                                             /* send_text finished: ok = <message> on the wire (msg_id set), 0 = not sent */
