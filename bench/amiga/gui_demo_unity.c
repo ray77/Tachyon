@@ -4,6 +4,7 @@
  * the assembler output.
  */
 #include "../../ui/screen.c"
+#include "../../ui/sound.c"
 #include "../../ui/font8.c"
 #include "../../ui/ftext.c"
 #include "../../ui/gui.c"

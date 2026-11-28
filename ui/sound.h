@@ -16,6 +16,8 @@ void snd_close(void);                                  /* stops a running sample
 void snd_set_sample(const UBYTE *chip_data, ULONG len, ULONG rate, UWORD volume);
 int  snd_play(void);                                   /* 1 = started, 0 = busy or no sample/channel */
 int  snd_busy(void);                                   /* 1 while a write is in flight */
+void snd_debug(ULONG *size, ULONG *off_data, ULONG *off_period, ULONG *unit, ULONG *key);   /* layout + allocation facts for a self-test */
+void snd_set_mode(int mode);                           /* 0 = ADIOF_PERVOL on the write (default), 1 = ADCMD_PERVOL before it */
 /* Decimate n signed 8-bit samples by 2^shift into dst (every 2^shift-th sample), scaled by gain256/256 with clamping
  * (256 = unchanged); returns the number written. snd_peak gives the largest magnitude of n samples (for the gain). */
 ULONG snd_decimate(UBYTE *dst, const UBYTE *src, ULONG n, int shift, ULONG gain256);

@@ -6,11 +6,18 @@
 #include <exec/ports.h>
 #include <exec/nodes.h>
 #include <proto/exec.h>
+#include <proto/alib.h>                      /* BeginIO: an inline jsr through io_Device, no amiga.lib */
 #include "sound.h"
 
-/* devices/audio.h, the part we use (layout of struct IOAudio: IOStdReq 48 bytes, then these fields) */
+/* devices/audio.h, the part we use. struct IOAudio embeds a plain struct IORequest (32 bytes: Message, Device, Unit,
+ * Command, Flags, Error), NOT an IOStdReq: with the 48-byte IOStdReq every field below sat 16 bytes too far and
+ * audio.device read key, data, length and period from our io_Actual/io_Length/io_Data (live runs 18/19: a write
+ * "finished" after 60 ms, one stray noise).
+ * The write goes out with BeginIO, not SendIO: exec's SendIO clears io_Flags before it calls the device, which
+ * drops ADIOF_PERVOL, and the sample then plays at whatever period the channel had (offline self-test: 11024 bytes
+ * at 11025 Hz "done" after 500 ms instead of 1000, the same for 5512 Hz). */
 struct snd_IOAudio {
-    struct IOStdReq ioa_Request;
+    struct IORequest ioa_Request;
     UWORD  ioa_AllocKey;
     UBYTE *ioa_Data;
     ULONG  ioa_Length;
@@ -22,6 +29,9 @@ struct snd_IOAudio {
 #define SND_ADIOF_PERVOL  0x10               /* ADIOB_PERVOL = 4 */
 #define SND_ADIOF_NOWAIT  0x20               /* ADIOB_NOWAIT = 5: fail instead of waiting for a channel */
 #define SND_PAL_CLOCK     3546895UL
+#define SND_ADCMD_PERVOL  35                 /* devices/audio.h: set period and volume of the channel */
+static int snd_mode;                             /* 0 = ADIOF_PERVOL on the write, 1 = ADCMD_PERVOL first */
+void snd_set_mode(int m) { snd_mode = m; }
 
 static struct MsgPort      snd_port;
 static struct snd_IOAudio  snd_req;
@@ -74,11 +84,18 @@ int snd_play(void)
 {
     if (!snd_have || !snd_data || snd_len < 2 || !snd_period) return 0;
     if (snd_busy()) return 0;
+    if (snd_mode == 1) {                                                 /* set period/volume with their own command, synchronously */
+        snd_req.ioa_Request.io_Command = SND_ADCMD_PERVOL;
+        snd_req.ioa_Request.io_Flags = 0;
+        snd_req.ioa_Period = snd_period; snd_req.ioa_Volume = snd_volume;
+        DoIO((struct IORequest *)&snd_req);
+    }
     snd_req.ioa_Request.io_Command = CMD_WRITE;
     snd_req.ioa_Request.io_Flags = SND_ADIOF_PERVOL;
     snd_req.ioa_Data = (UBYTE *)snd_data; snd_req.ioa_Length = snd_len;
     snd_req.ioa_Period = snd_period; snd_req.ioa_Volume = snd_volume; snd_req.ioa_Cycles = 1;
-    SendIO((struct IORequest *)&snd_req);
+    snd_req.ioa_Request.io_Message.mn_Node.ln_Type = NT_MESSAGE;
+    BeginIO((struct IORequest *)&snd_req);                               /* keeps io_Flags; the reply arrives at snd_port */
     snd_inflight = 1;
     return 1;
 }
@@ -116,3 +133,12 @@ ULONG snd_peak(const UBYTE *src, ULONG n)
 }
 
 LONG snd_last_error(void) { return snd_have ? (LONG)snd_req.ioa_Request.io_Error : -1; }
+
+void snd_debug(ULONG *size, ULONG *off_data, ULONG *off_period, ULONG *unit, ULONG *key)
+{
+    *size = sizeof snd_req;
+    *off_data = (ULONG)((UBYTE *)&snd_req.ioa_Data - (UBYTE *)&snd_req);
+    *off_period = (ULONG)((UBYTE *)&snd_req.ioa_Period - (UBYTE *)&snd_req);
+    *unit = (ULONG)snd_req.ioa_Request.io_Unit;
+    *key = snd_req.ioa_AllocKey;
+}

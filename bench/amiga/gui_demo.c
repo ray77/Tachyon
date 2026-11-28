@@ -17,6 +17,7 @@
 #include <proto/dos.h>
 #include "../../ui/screen.h"
 #include "../../ui/gui.h"
+#include "../../ui/sound.h"
 #include "../../ui/ftext.h"
 
 struct ExecBase *SysBase;
@@ -268,6 +269,31 @@ int main(void)
         int n_in = 0, quit = 0;
         gui_set_connection(GUI_CONN_ONLINE, "Demo: 60 s interaktiv, Nachricht alle 7 s");
         gui_redraw_dirty();
+        {   /* sound self-test: a 0.5 s 440 Hz square wave on one channel, played three times with 2 s between them,
+             * io_Error and the time until the write completes are logged (live runs 18/19: the user heard 1 of 4) */
+            static UBYTE wave[11024]; ULONG k; int r; LONG t;
+            for (k = 0; k < sizeof wave; k++) wave[k] = (UBYTE)((k / 12) & 1 ? 0x40 : 0xC0);   /* 11025 Hz / 25 samples ≈ 441 Hz, ±64 */
+            r = snd_open();
+            out("sound: snd_open "); out_dec((ULONG)(r < 0 ? -r : r)); out(r == 0 ? " (channel allocated)\n" : " (FAILED)\n");
+            if (r == 0) {
+                int n; ULONG sz, od, op, un, ky;
+                snd_debug(&sz, &od, &op, &un, &ky);
+                out("sound: sizeof IOAudio "); out_dec(sz); out(", ioa_Data at "); out_dec(od); out(", ioa_Period at "); out_dec(op);
+                out(", io_Unit "); out_dec(un); out(", AllocKey "); out_dec(ky); out("\n");
+                for (n = 0; n < 3; n++) {
+                    ULONG w0, spins = 0;
+                    static const ULONG rates[3] = { 11025, 11025, 5512 }, lens[3] = { 11024, 5512, 11024 };
+                    snd_set_mode(n == 2);                                /* variant 3: ADCMD_PERVOL before the write */
+                    snd_set_sample(wave, lens[n], rates[n], 64);
+                    w0 = ticks_now();
+                    out("sound: rate "); out_dec(rates[n]); out(" len "); out_dec(lens[n]); out(n == 2 ? " (ADCMD_PERVOL) play " : " (ADIOF_PERVOL) play "); out_dec((ULONG)snd_play()); out(" ");
+                    while (snd_busy() && ticks_now() - w0 < 150) { spins++; __gfx_WaitTOF(Gfx); }
+                    t = (LONG)(ticks_now() - w0) * 20;
+                    out("done after "); out_dec((ULONG)t); out(" ms, io_Error "); out_dec((ULONG)snd_last_error()); out("\n");
+                    w0 = ticks_now(); while (ticks_now() - w0 < 100) __gfx_WaitTOF(Gfx);
+                }
+            }
+        }
         while (!quit) {
             ULONG t = ticks_now(), k0, k1;
             LONG key;
