@@ -451,6 +451,7 @@ static int chat_input_to(void *ctx, char *user, uint32_t ucap, uint32_t *device,
         struct out_line *o = &outq[outq_head & 3]; uint32_t i;
         outq_head++; outq_n--;
         scpy(user, o->user, ucap); *lid = o->lid; sending_gui_id = o->gui_id; sending_st_chat = o->st_chat; sending_st_ref = o->st_ref;
+        log_line(0, "chat: a typed line goes to the core now"); log_flush();   /* on disk before the send: live run 28 froze somewhere after it */
         for (i = 0; i < (uint32_t)o->len && i + 1 < cap; i++) line[i] = o->text[i];
         line[i] = 0;
         return 1;
@@ -538,6 +539,7 @@ static void on_sent(void *ctx, const char *user, uint32_t device, int lid, const
 {
     ULONG gid = sending_gui_id; int sc = sending_st_chat; uint32_t sref = sending_st_ref; (void)ctx; (void)device;
     sending_gui_id = 0; sending_st_chat = -1; sending_st_ref = 0;
+    log_flush();                                                         /* the core's "msg: sent" line reaches the file at once (0.2 s) */
     if (!gui_on) return;
     if (!gid) {                                                          /* the scripted CHAT_SEND text or a console line */
         int chat = chat_for(user, lid, 0);
