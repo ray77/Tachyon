@@ -68,7 +68,7 @@ Kosten: 3–4 Leitern (23–31 s) für X3DH, dann für die erste Nachricht ein R
 | 9 | n × 3830 | Einträge (Version 1: 3806) |
 | … | 32 | SHA-256 über alles davor |
 
-Eintrag (3830 Byte): Nutzer 24 (Nummer oder LID, nullterminiert), Gerät 4, Art 1 (0 = `s.whatsapp.net`, 1 = `lid`), Stempel 4, Zustand aktuell 1886, Zustand Archiv 1886, `has_prev` 1. die andere Adresse desselben Geräts `alt` 24 (LID zur Nummer bzw. Nummer zur LID, leer = unbekannt; nur Version 2).
+Eintrag (3830 Byte): Nutzer 24 (Nummer oder LID, nullterminiert), Gerät 4, Art 1 (0 = `s.whatsapp.net`, 1 = `lid`), Stempel 4, Zustand aktuell 1886, Zustand Archiv 1886, `has_prev` 1, die andere Adresse desselben Geräts `alt` 24 (LID zur Nummer bzw. Nummer zur LID, leer = unbekannt; nur Version 2).
 
 Zustand (1886 Byte): `valid` 1, `has_pending` 1, eigene Identität 32, fremde Identität 32, eigene/fremde Registrierungs-ID 4+4, Root 32, Sende-Ratchet privat/öffentlich 32+32, Sende-Chain-Key 32, `send_index` 4, `prev_counter` 4, Empfangsketten: Anzahl 4 + 3 × (Ratchet-Pub 32, Chain-Key 32, Index 4), übersprungene Schlüssel: Anzahl 4 + 12 × (Ratchet-Pub 32, Zähler 4, Cipher 32, MAC 32, IV 16), `pend_opk_id` 4, `pend_spk_id` 4, `pend_base_pub` 32, `base_key` 32. Gesamt: 1 Sitzung 3847 Byte, 6 Sitzungen 22 877 Byte (`SIG_STORE_MAX_SIZE`).
 
