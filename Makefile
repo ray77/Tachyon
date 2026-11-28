@@ -207,9 +207,9 @@ build/pairing_test: $(PAIRING_TEST_SRC) proto/pairing.h proto/creds.h proto/pb.h
 .PHONY: inflate-test
 build/inflate_test: tests/inflate_test.c proto/inflate.c proto/inflate.h
 	@mkdir -p build
-	$(HOSTCC) $(HOST_CFLAGS) -fsanitize=address,undefined -Iproto tests/inflate_test.c proto/inflate.c -o $@
+	$(HOSTCC) $(HOST_CFLAGS) -fsanitize=address,undefined -Iproto tests/inflate_test.c proto/inflate.c -lz -o $@
 inflate-test: build/inflate_test
-	./build/inflate_test tests/vectors/inflate.txt
+	./build/inflate_test tests/vectors/inflate.txt tests/vectors/histsync_bootstrap.bin
 
 .PHONY: nextkeys-test
 build/nextkeys_test: tests/nextkeys_test.c proto/nextkeys.c proto/nextkeys.h $(CRYPTO_SRC)
@@ -315,6 +315,17 @@ build/gui_test: tests/gui_test.c $(GUI_SRC) $(GUI_HDR) build/topaz8_font.h
 .PHONY: gui-test gui-png
 gui-test: build/gui_test
 	./build/gui_test build
+
+# bubble-shape variants for the user to pick from (tests/gui_bubbles.c): build/gui-bubbles-*.png + one comparison
+build/gui_bubbles: tests/gui_bubbles.c $(GUI_SRC) $(GUI_HDR) build/topaz8_font.h
+	@mkdir -p build
+	$(HOSTCC) $(GUI_HOST_CFLAGS) tests/gui_bubbles.c $(GUI_SRC) -o $@
+
+.PHONY: gui-bubbles
+gui-bubbles: build/gui_bubbles
+	./build/gui_bubbles build
+	for f in build/gui-bubbles-*.ppm; do python3 tools/ppm2png.py $$f $${f%.ppm}.png; done
+	python3 tools/gui_bubbles_compare.py build/gui-bubbles-vergleich.png build/gui-bubbles-*.ppm
 
 # the renderings as PNG (rows doubled: the PAL hires aspect), build/gui-*.png
 gui-png: gui-test
