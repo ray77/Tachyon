@@ -1,5 +1,7 @@
 <p align="center"><img src="docs/img/tachyon.png" alt="Tachyon" width="220"></p>
 
+*[English version](README.en.md)*
+
 # Tachyon – Native WhatsApp für den Amiga 500
 
 ## Stand (2026-11-28 abends)
