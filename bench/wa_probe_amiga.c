@@ -503,7 +503,7 @@ static void on_ack(void *ctx, const char *msg_id, int status)
  * become 6.6 KB at 11025 Hz), then audio.device plays it on each incoming text (on_text). Nothing fatal: no file,
  * no channel or no Chip just means silence, with one log line. */
 #define NOTIFY_MAX 8192UL
-static int notify_ready;
+static int notify_ready, notify_plays; static ULONG notify_gain, notify_peak;
 static void notify_load(void)
 {
     BPTR f; UBYTE hdr[12], ch[8], vhdr[20]; ULONG rate = 0, body = 0, n, want; int shift = 0; UBYTE *dst; char l[120]; LONG r;
@@ -528,23 +528,42 @@ static void notify_load(void)
     want = (body >> shift) & ~1UL;
     dst = (UBYTE *)chip_alloc(0, want + 2);
     if (!dst) { Close(f); log_line(0, "sound: no Chip RAM for the notification sample"); return; }
-    { ULONG left = body, out = 0; UBYTE piece[1024];
-      while (left && out < want) {
+    { ULONG left = body, out = 0, peak = 0, gain = 256; UBYTE piece[1024]; LONG body_pos = Seek(f, 0, OFFSET_CURRENT);
+      while (left) {                                                     /* pass 1: the peak, so that a quiet file (the user's: 60 of 127) is raised */
+          ULONG take = left < sizeof piece ? left : sizeof piece;
+          r = Read(f, piece, (LONG)take);
+          if (r <= 0) break;
+          { ULONG pk = snd_peak(piece, (ULONG)r); if (pk > peak) peak = pk; }
+          left -= (ULONG)r;
+      }
+      if (peak && peak < 120) gain = (120UL << 8) / peak;
+      Seek(f, body_pos, OFFSET_BEGINNING);
+      left = body;
+      while (left && out < want) {                                       /* pass 2: decimate with the gain into Chip RAM */
           ULONG take = left < sizeof piece ? left : sizeof piece;
           take &= ~((1UL << shift) - 1); if (!take) take = left;
           r = Read(f, piece, (LONG)take);
           if (r <= 0) break;
-          out += snd_decimate(dst + out, piece, (ULONG)r, shift);
+          out += snd_decimate(dst + out, piece, (ULONG)r, shift, gain);
           left -= (ULONG)r;
       }
-      want = out & ~1UL; }
+      want = out & ~1UL; notify_gain = gain; notify_peak = peak; }
     Close(f);
     if (snd_open() != 0) { log_line(0, "sound: audio.device gave no channel, notifications stay silent"); return; }
     snd_set_sample(dst, want, rate >> shift, 64);
     notify_ready = 1;
     wa_fmt(l, sizeof l, "sound: notify.iff %u bytes at %u Hz -> %u bytes in Chip RAM at %u Hz, one audio channel", body, rate, want, rate >> shift); log_line(0, l);
+    wa_fmt(l, sizeof l, "sound: sample peak %u of 127, gain x%u.%u", notify_peak, notify_gain >> 8, ((notify_gain & 255) * 10) >> 8); log_line(0, l);
 }
-static void notify_play(void) { if (notify_ready) snd_play(); }
+static void notify_play(void)
+{
+    char l[96]; LONG err;
+    if (!notify_ready) return;
+    if (snd_busy()) { log_line(0, "sound: still playing, this text makes no new sound"); return; }
+    err = snd_last_error();
+    if (notify_plays && err) { wa_fmt(l, sizeof l, "sound: the previous write ended with io_Error %u", (uint32_t)err, 0); log_line(0, l); }
+    if (snd_play()) { notify_plays++; if (notify_plays == 1) log_line(0, "sound: first notification sent to audio.device"); }
+}
 
 static int gui_start(void)
 {

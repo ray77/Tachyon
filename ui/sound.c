@@ -92,9 +92,27 @@ void snd_close(void)
     snd_have = 0; snd_data = 0;
 }
 
-ULONG snd_decimate(UBYTE *dst, const UBYTE *src, ULONG n, int shift)
+ULONG snd_decimate(UBYTE *dst, const UBYTE *src, ULONG n, int shift, ULONG gain256)
 {
     ULONG i, o = 0, step = 1UL << shift;
-    for (i = 0; i < n; i += step) dst[o++] = src[i];
+    for (i = 0; i < n; i += step) {
+        LONG v = (LONG)(BYTE)src[i];
+        if (gain256 != 256) {                                           /* fixed point 8.8, clamped to the 8-bit range */
+            LONG m = v < 0 ? -v : v;
+            m = (LONG)(((ULONG)m * gain256) >> 8);
+            if (m > 127) m = 127;
+            v = v < 0 ? -m : m;
+        }
+        dst[o++] = (UBYTE)(BYTE)v;
+    }
     return o;
 }
+
+ULONG snd_peak(const UBYTE *src, ULONG n)
+{
+    ULONG i, peak = 0;
+    for (i = 0; i < n; i++) { LONG v = (LONG)(BYTE)src[i]; if (v < 0) v = -v; if ((ULONG)v > peak) peak = (ULONG)v; }
+    return peak;
+}
+
+LONG snd_last_error(void) { return snd_have ? (LONG)snd_req.ioa_Request.io_Error : -1; }

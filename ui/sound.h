@@ -16,7 +16,10 @@ void snd_close(void);                                  /* stops a running sample
 void snd_set_sample(const UBYTE *chip_data, ULONG len, ULONG rate, UWORD volume);
 int  snd_play(void);                                   /* 1 = started, 0 = busy or no sample/channel */
 int  snd_busy(void);                                   /* 1 while a write is in flight */
-/* Decimate n signed 8-bit samples by 2^shift into dst (every 2^shift-th sample); returns the number written. */
-ULONG snd_decimate(UBYTE *dst, const UBYTE *src, ULONG n, int shift);
+/* Decimate n signed 8-bit samples by 2^shift into dst (every 2^shift-th sample), scaled by gain256/256 with clamping
+ * (256 = unchanged); returns the number written. snd_peak gives the largest magnitude of n samples (for the gain). */
+ULONG snd_decimate(UBYTE *dst, const UBYTE *src, ULONG n, int shift, ULONG gain256);
+ULONG snd_peak(const UBYTE *src, ULONG n);
+LONG  snd_last_error(void);                            /* io_Error of the last completed write (0 = fine), -1 without a channel */
 
 #endif
