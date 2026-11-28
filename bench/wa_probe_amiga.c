@@ -337,6 +337,36 @@ static void store_start(void)
       log_line(0, l); wa_fmt(l, sizeof l, "store: loading took %u ms", now_ms() - t0, 0); log_line(0, l); }
 }
 static void store_idle(void) { if (store_on && store_dirty(st)) store_flush(st); }
+static int chat_for(const char *user, int lid, const char *pushname);
+/* the chats known before any text arrives: "Du", the console peer, one per session entry with a known number */
+static void seed_chats(void)
+{
+    uint32_t i;
+    if (creds.jid_user[0]) { int g = gui_add_chat(self_jid, "Du"); store_bind(g, creds.jid_user, creds.lid_user, 0); }
+    if (chat_peer[0]) chat_for(chat_peer, 0, 0);
+    if (sessions) for (i = 0; i < sessions->n; i++)                      /* a LID-only entry (number unknown) waits for its first text */
+        if (!sessions->e[i].lid || sessions->e[i].alt[0] || is_self(sessions->e[i].user, 1)) chat_for(sessions->e[i].user, sessions->e[i].lid, 0);
+}
+static int gui_conn_now;                                                  /* the last state given to gui_set_connection */
+static void gui_conn_set(int state, const char *detail) { gui_conn_now = state; gui_set_connection(state, detail); }
+/* GUI_ACT_WIPE_HISTORY ("Historie l\xF6schen", J): both store files emptied, the GUI forgets every chat and message, the
+ * chats are seeded again; sessions, creds, prekeys and caches stay. Queued/sending lines lose their bubble and store refs. */
+static void wipe_history(void)
+{
+    int i, r = 0; char l[64];
+    if (store_on) r = store_wipe(st);
+    gui_clear_all();
+    for (i = 0; i < GUI_MAX_CHATS; i++) { gui2store[i] = -1; chat_named[i] = 0; chat_lidkey[i] = 0; }
+    for (i = 0; i < 8; i++) sent[i].msg_id[0] = 0;
+    for (i = 0; i < 4; i++) { outq[i].gui_id = 0; outq[i].st_chat = -1; }
+    sending_gui_id = 0; sending_st_chat = -1;
+    seed_chats();
+    if (r < 0) wa_fmt(l, sizeof l, "Historie: Dateien nicht gel\xC3\xB6scht (%s)", store_errstr(r), 0);
+    gui_conn_set(gui_conn_now, r < 0 ? l : "Historie gel\xC3\xB6scht");
+    wa_fmt(l, sizeof l, "store: history wiped by the user (store_wipe: %s), %u chats seeded again", store_errstr(r), (uint32_t)gui_chat_count());
+    log_line(0, l);
+    gui_redraw_all();
+}
 
 /* the session entry that knows this address (its own or the device's other address), 0 when none */
 static const sig_entry *entry_for(const char *user)
@@ -450,9 +480,9 @@ static void on_progress(void *ctx, int phase, uint32_t pct)
 {
     char l[64]; (void)ctx;
     if (!gui_on) return;
-    if (phase == WA_HIST_DECRYPT) gui_set_connection(GUI_CONN_ONLINE, "Verlauf: entschlÃ¼sseln ...");
-    else if (phase == WA_HIST_PARSE) { wa_fmt(l, sizeof l, "Verlauf %u %%", pct); gui_set_connection(GUI_CONN_ONLINE, l); }
-    else gui_set_connection(GUI_CONN_ONLINE, pct ? "Verlauf geladen" : "web.whatsapp.com, Noise XX, online");
+    if (phase == WA_HIST_DECRYPT) gui_conn_set(GUI_CONN_ONLINE, "Verlauf: entschlÃ¼sseln ...");
+    else if (phase == WA_HIST_PARSE) { wa_fmt(l, sizeof l, "Verlauf %u %%", pct); gui_conn_set(GUI_CONN_ONLINE, l); }
+    else gui_conn_set(GUI_CONN_ONLINE, pct ? "Verlauf geladen" : "web.whatsapp.com, Noise XX, online");
 }
 static void on_history(void *ctx, const struct hs_result *r, uint32_t sync_type, uint32_t d_ms)
 {
@@ -533,6 +563,7 @@ static void gui_tick(void)
         act = gui_pump(key);
         if (act == GUI_ACT_SEND) queue_outgoing();
         else if (act == GUI_ACT_QUIT) gui_quit = 1;
+        else if (act == GUI_ACT_WIPE_HISTORY) wipe_history();
         if (key == SCR_KEY_TIMEOUT) break;
     }
     u = now_unix();
@@ -548,13 +579,13 @@ static void on_state(void *ctx, int state, const char *detail)
     char l[64]; (void)ctx;
     if (!gui_on) return;
     switch (state) {
-    case WA_CONN_TLS:    gui_set_connection(GUI_CONN_CONNECTING, "TLS 1.3 zu web.whatsapp.com ..."); break;
-    case WA_CONN_WS:     gui_set_connection(GUI_CONN_HANDSHAKE, "WebSocket offen, Noise XX ..."); break;
-    case WA_CONN_NOISE:  gui_set_connection(GUI_CONN_HANDSHAKE, creds.paired ? "Noise XX steht, Anmeldung ..." : "Noise XX steht, Pairing ..."); break;
-    case WA_CONN_LOGIN:  wa_fmt(l, sizeof l, "angemeldet als :%u, passiv", creds.jid_device); gui_set_connection(GUI_CONN_ONLINE, l); break;
-    case WA_CONN_ONLINE: gui_set_connection(GUI_CONN_ONLINE, "web.whatsapp.com, Noise XX, online"); break;
-    case WA_CONN_CLOSED: gui_set_connection(GUI_CONN_OFFLINE, "Verbindung beendet"); break;
-    default:             wa_fmt(l, sizeof l, "Fehler: %s", detail && detail[0] == 'R' && detail[7] == ' ' ? detail + 8 : detail ? detail : "?"); gui_set_connection(GUI_CONN_ERROR, l); break;
+    case WA_CONN_TLS:    gui_conn_set(GUI_CONN_CONNECTING, "TLS 1.3 zu web.whatsapp.com ..."); break;
+    case WA_CONN_WS:     gui_conn_set(GUI_CONN_HANDSHAKE, "WebSocket offen, Noise XX ..."); break;
+    case WA_CONN_NOISE:  gui_conn_set(GUI_CONN_HANDSHAKE, creds.paired ? "Noise XX steht, Anmeldung ..." : "Noise XX steht, Pairing ..."); break;
+    case WA_CONN_LOGIN:  wa_fmt(l, sizeof l, "angemeldet als :%u, passiv", creds.jid_device); gui_conn_set(GUI_CONN_ONLINE, l); break;
+    case WA_CONN_ONLINE: gui_conn_set(GUI_CONN_ONLINE, "web.whatsapp.com, Noise XX, online"); break;
+    case WA_CONN_CLOSED: gui_conn_set(GUI_CONN_OFFLINE, "Verbindung beendet"); break;
+    default:             wa_fmt(l, sizeof l, "Fehler: %s", detail && detail[0] == 'R' && detail[7] == ' ' ? detail + 8 : detail ? detail : "?"); gui_conn_set(GUI_CONN_ERROR, l); break;
     }
     gui_redraw_dirty();
 }
@@ -689,13 +720,11 @@ static int gui_start(void)
     wa_fmt(self_jid, sizeof self_jid, "%s@s.whatsapp.net", creds.jid_user[0] ? creds.jid_user : "0");
     if (creds.jid_user[0]) gui_add_chat(self_jid, "Du");
     store_start();                                                       /* the chats, names and last lines this device saw */
-    if (chat_peer[0]) chat_for(chat_peer, 0, 0);
-    if (sessions) for (i = 0; i < sessions->n; i++)                   /* one entry per device; a LID-only entry (number unknown) waits for its first text */
-        if (!sessions->e[i].lid || sessions->e[i].alt[0] || is_self(sessions->e[i].user, 1)) chat_for(sessions->e[i].user, sessions->e[i].lid, 0);
+    seed_chats();                                                        /* the console peer and one chat per session entry */
 #ifdef WA_HISTSYNC
     load_history();                                                      /* the chats and texts of the phone's bootstrap (SYS:tachyon.history) */
 #endif
-    gui_set_connection(GUI_CONN_CONNECTING, "Schl\xC3\xBCssel werden berechnet ...");   /* UTF-8: gui_set_connection converts to Latin-1 (live run 9 showed "Schl?ssel") */
+    gui_conn_set(GUI_CONN_CONNECTING, "Schl\xC3\xBCssel werden berechnet ...");   /* UTF-8: gui_set_connection converts to Latin-1 (live run 9 showed "Schl?ssel") */
     gui_redraw_all();
     fast_after_gui = AvailMem(MEMF_FAST);
     wa_fmt(l, sizeof l, "gui: screen + chat interface up in %u ms: %u chats, arena 32 KiB in %s RAM, text %s, Fast RAM %u -> %u bytes free", now_ms() - t0, (uint32_t)gui_chat_count(),
@@ -709,7 +738,7 @@ static void gui_end(int ok, const char *result)
     uint32_t t0; char l[64];
     if (!gui_on) return;
     wa_fmt(l, sizeof l, "%s - Taste schlie\xC3\x9Ft", ok ? "Ende" : "Abbruch");
-    gui_set_connection(ok ? GUI_CONN_OFFLINE : GUI_CONN_ERROR, l);
+    gui_conn_set(ok ? GUI_CONN_OFFLINE : GUI_CONN_ERROR, l);
     gui_redraw_dirty();
     (void)result;
     t0 = now_ms();
@@ -789,7 +818,7 @@ static void qr_hide(void *ctx, const char *status)
 {
     (void)ctx;
     if (!screen_open) return;
-    if (gui_on) { qr_visible = 0; gui_set_connection(GUI_CONN_HANDSHAKE, status); gui_redraw_all(); return; }
+    if (gui_on) { qr_visible = 0; gui_conn_set(GUI_CONN_HANDSHAKE, status); gui_redraw_all(); return; }
     scr_fill(0, QR_TOP, SCR_W, SCR_H - QR_TOP - 24, SCR_PAL_BG);
     screen_text_line(SCR_H - 20, SCR_PAL_LTGREEN, status);
     screen_text_line(SCR_H - 10, SCR_PAL_BG, ""); scr_dots = 0;
@@ -956,7 +985,7 @@ int main(void)
     if (!wa_probe_prepare(&io)) { out(io.result); out("\n"); gui_end(0, io.result); finish(); return 10; }
     t_prep = now_ms() - t_prep;
     { char l[120]; wa_fmt(l, sizeof l, "mem: after the buffers (%u Chip blocks, staging %u KB): Chip %u KB free, Fast %u KB free (before the stack starts)", (uint32_t)chip_n, chip_n ? (uint32_t)chip_sizes[chip_n - 1] / 1024 : 0, (uint32_t)AvailMem(MEMF_CHIP) / 1024, (uint32_t)AvailMem(MEMF_FAST) / 1024); log_line(0, l); }
-    if (gui_on) { gui_set_connection(GUI_CONN_CONNECTING, "Warte auf den TCP/IP-Stack ..."); gui_tick(); }
+    if (gui_on) { gui_conn_set(GUI_CONN_CONNECTING, "Warte auf den TCP/IP-Stack ..."); gui_tick(); }
 
     /* the stack: TheWire13 is started by the Startup-Sequence just after us and needs a few seconds */
     for (tries = 0; tries < 120; tries++) {
@@ -966,7 +995,7 @@ int main(void)
     if (!net.base) { log_line(0, "net: bsdsocket.library did not open within 60 s - is the TCP/IP stack running?"); out("RESULT: no bsdsocket.library\n"); gui_end(0, "no stack"); finish(); return 10; }
     logf1("net: bsdsocket.library v%u open, stack answers (socket() ok) after %u tries", (const char *)(ULONG)net.base->lib_Version, tries + 1);
     t_dns = now_ms();
-    if (gui_on) { gui_set_connection(GUI_CONN_CONNECTING, "DNS: web.whatsapp.com ..."); gui_tick(); }
+    if (gui_on) { gui_conn_set(GUI_CONN_CONNECTING, "DNS: web.whatsapp.com ..."); gui_tick(); }
     if (!bsdsock_resolve(&net, "web.whatsapp.com", waip[0] ? waip : 0, &wa_addr)) {
         logf1("net: %s failed, errno %u, and no SYS:waip.txt fallback", net.fail ? net.fail : "resolve", (uint32_t)net.err);
         out("RESULT: name resolution failed\n"); gui_end(0, "dns"); finish(); return 10;
@@ -975,7 +1004,7 @@ int main(void)
     bsdsock_ntoa(wa_addr, addr);
     logf1("dns: web.whatsapp.com -> %s in %u ms", addr, t_dns);
     t_conn = now_ms();
-    if (gui_on) { char l[48]; wa_fmt(l, sizeof l, "TCP zu %s:443 ...", addr); gui_set_connection(GUI_CONN_CONNECTING, l); gui_tick(); }
+    if (gui_on) { char l[48]; wa_fmt(l, sizeof l, "TCP zu %s:443 ...", addr); gui_conn_set(GUI_CONN_CONNECTING, l); gui_tick(); }
     if (!bsdsock_connect(&net, wa_addr, 443)) {
         logf1("tcp: %s failed, errno %u", net.fail ? net.fail : "connect", (uint32_t)net.err);
         out("RESULT: TCP connect failed\n"); gui_end(0, "tcp"); finish(); return 10;
