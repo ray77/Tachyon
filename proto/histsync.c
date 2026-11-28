@@ -186,7 +186,7 @@ static void finish_capture(hs_parser *p)
 }
 
 /* ---- the byte machine ----------------------------------------------------------------------------------------- */
-static int fail(hs_parser *p, int e) { p->error = e; return 0; }
+static int hs_fail(hs_parser *p, int e) { p->error = e; return 0; }
 
 int hs_feed(hs_parser *p, const uint8_t *data, uint32_t n)
 {
@@ -196,26 +196,26 @@ int hs_feed(hs_parser *p, const uint8_t *data, uint32_t n)
         switch (p->state) {
         case ST_TAG:
             while (p->depth > 1 && p->off == p->lvl[p->depth - 1].end) { p->depth--; end_level(p, p->lvl[p->depth].kind); }
-            if (p->off > p->lvl[p->depth - 1].end) return fail(p, HS_ERR_LENGTH);
+            if (p->off > p->lvl[p->depth - 1].end) return hs_fail(p, HS_ERR_LENGTH);
             b = *data++; n--; p->off++;
             if (p->shift < 32) p->acc |= (b & 0x7f) << p->shift;
             p->shift += 7;
-            if (b & 0x80) { if (p->shift > 35) return fail(p, HS_ERR_VARINT); break; }
+            if (b & 0x80) { if (p->shift > 35) return hs_fail(p, HS_ERR_VARINT); break; }
             p->field = p->acc >> 3; p->wire = p->acc & 7; p->acc = 0; p->shift = 0;
             if (p->wire == PB_VARINT) p->state = ST_VARINT;
             else if (p->wire == PB_BYTES) p->state = ST_LEN;
             else if (p->wire == PB_FIXED64) { p->skip_left = 8; p->state = ST_SKIP; }
             else if (p->wire == PB_FIXED32) { p->skip_left = 4; p->state = ST_SKIP; }
-            else return fail(p, HS_ERR_WIRE);
-            if (p->state == ST_SKIP && p->off + p->skip_left > p->lvl[p->depth - 1].end) return fail(p, HS_ERR_LENGTH);
+            else return hs_fail(p, HS_ERR_WIRE);
+            if (p->state == ST_SKIP && p->off + p->skip_left > p->lvl[p->depth - 1].end) return hs_fail(p, HS_ERR_LENGTH);
             break;
         case ST_VARINT:
         case ST_LEN:
             b = *data++; n--; p->off++;
             if (p->shift < 32) p->acc |= (b & 0x7f) << p->shift;
             p->shift += 7;
-            if (b & 0x80) { if (p->shift > 70) return fail(p, HS_ERR_VARINT); break; }
-            if (p->off > p->lvl[p->depth - 1].end) return fail(p, HS_ERR_LENGTH);
+            if (b & 0x80) { if (p->shift > 70) return hs_fail(p, HS_ERR_VARINT); break; }
+            if (p->off > p->lvl[p->depth - 1].end) return hs_fail(p, HS_ERR_LENGTH);
             if (p->state == ST_VARINT) {
                 on_varint(p, p->lvl[p->depth - 1].kind, p->field, p->acc);
                 p->acc = 0; p->shift = 0; p->state = ST_TAG;
@@ -224,7 +224,7 @@ int hs_feed(hs_parser *p, const uint8_t *data, uint32_t n)
             {   /* a length-delimited field */
                 uint32_t len = p->acc; int d;
                 p->acc = 0; p->shift = 0;
-                if (len > p->lvl[p->depth - 1].end - p->off) return fail(p, HS_ERR_LENGTH);
+                if (len > p->lvl[p->depth - 1].end - p->off) return hs_fail(p, HS_ERR_LENGTH);
                 d = on_bytes(p, p->lvl[p->depth - 1].kind, p->field);
                 if (d >= 0 && p->depth < HS_DEPTH) {
                     p->lvl[p->depth].end = p->off + len; p->lvl[p->depth].kind = (uint8_t)d; p->depth++;
@@ -262,9 +262,9 @@ int hs_sink(void *ctx, const uint8_t *data, uint32_t n) { return hs_feed((hs_par
 int hs_finish(hs_parser *p)
 {
     if (p->error) return 0;
-    if (p->state != ST_TAG) return fail(p, HS_ERR_TRUNCATED);
+    if (p->state != ST_TAG) return hs_fail(p, HS_ERR_TRUNCATED);
     while (p->depth > 1 && p->off == p->lvl[p->depth - 1].end) { p->depth--; end_level(p, p->lvl[p->depth].kind); }
-    if (p->depth != 1) return fail(p, HS_ERR_TRUNCATED);
+    if (p->depth != 1) return hs_fail(p, HS_ERR_TRUNCATED);
     return 1;
 }
 

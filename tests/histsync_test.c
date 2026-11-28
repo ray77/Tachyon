@@ -13,6 +13,7 @@
 #include <string.h>
 #include "histsync.h"
 #include "inflate.h"
+#include "histfile.h"
 #include "pb.h"
 
 static int fails, checks;
@@ -207,6 +208,65 @@ int main(int argc, char **argv)
         W(&msg, 3); pb_w_str(&msg, 1, "nur Text");
         CHECK(!hs_find_payload(msg.p, msg.len, &pl, &pll, &st, &pt) && pt == -1);
     }
+    /* ---- E: the history file: the bootstrap's result written, read back, compared ---- */
+    {
+        static uint8_t file[HF_ALL_MAX + 512]; static hs_result back; uint32_t n, i2, k2, kept = 0; int rc;
+        hf_reader rd;
+        int chat_cb(void *ctx, uint32_t idx, const char *jid, const char *alt, const char *name, uint32_t ts, int grp, int arch, int src);
+        int msg_cb(void *ctx, uint32_t idx, uint32_t ts, int from_me, int kind, const char *text, uint32_t len);
+        for (i2 = 0; i2 < ref.n_chats; i2++) kept += ref.chat[i2].n;    /* messages_kept also counts the ones evicted later */
+        n = hf_write_all(file, sizeof file, &ref);
+        CHECK(n > 10000 && n <= HF_ALL_MAX);
+        printf("history file: %u bytes for %u chats / %u messages (HF_ALL_MAX %u)\n", n, ref.n_chats, ref.messages_kept, (uint32_t)HF_ALL_MAX);
+        memset(&back, 0, sizeof back); rd.ctx = &back; rd.chat = chat_cb; rd.msg = msg_cb;
+        rc = hf_read(file, n, &rd);
+        CHECK(rc == (int)(ref.n_chats + kept) && back.n_chats == ref.n_chats);
+        for (i2 = 0; i2 < ref.n_chats; i2++) {
+            const hs_chat *a = &ref.chat[i2], *b = &back.chat[i2];
+            CHECK(strcmp(a->jid, b->jid) == 0 && strcmp(a->alt, b->alt) == 0 && strcmp(a->name, b->name) == 0 && a->last_ts == b->last_ts && a->n == b->n && a->is_group == b->is_group && a->archived == b->archived && a->name_src == b->name_src);
+            for (k2 = 0; k2 < a->n; k2++) { CHECK(a->m[k2].ts == b->m[k2].ts && a->m[k2].from_me == b->m[k2].from_me && a->m[k2].kind == b->m[k2].kind && a->m[k2].len == b->m[k2].len && strcmp(a->m[k2].text, b->m[k2].text) == 0);
+                if (a->m[k2].len != b->m[k2].len || strcmp(a->m[k2].text, b->m[k2].text)) printf("  chat %u msg %u: len %u/%u ts %u/%u \"%s\" / \"%s\"\n", i2, k2, a->m[k2].len, b->m[k2].len, a->m[k2].ts, b->m[k2].ts, a->m[k2].text, b->m[k2].text); }
+        }
+        CHECK(hf_write_all(file, 1000, &ref) == 0);                       /* too small a buffer: nothing */
+        CHECK(hf_read(file, 0, &rd) == -1 && (file[0] ^= 1, hf_read(file, n, &rd) == -1) && (file[0] ^= 1, 1));
+        /* cut short anywhere: everything before the cut record is delivered, nothing crashes */
+        for (i2 = 1; i2 < n; i2 += n / 23 + 1) { memset(&back, 0, sizeof back); rc = hf_read(file, i2, &rd); CHECK(rc >= 0 && rc <= (int)(ref.n_chats + kept)); }
+        /* appended: an unknown record type, a message for chat 0 and a new chat with a message, as a later session would write them
+           (on a file of 31 chats, so the 32nd fits the test's result) */
+        { uint8_t *p; hs_msg m; hs_chat c; uint32_t add; static hs_result ref31;
+          ref31 = ref; ref31.n_chats = HS_MAX_CHATS - 1; kept -= ref.chat[HS_MAX_CHATS - 1].n;
+          n = hf_write_all(file, sizeof file, &ref31); p = file + n;
+          p[0] = 9; p[1] = 0; p[2] = 3; p[3] = p[4] = p[5] = 0xee; p += 6;
+          memset(&m, 0, sizeof m); m.ts = 1800000000u; m.from_me = 1; m.kind = HS_KIND_TEXT; strcpy(m.text, "vom Amiga"); m.len = 9;
+          add = hf_msg_record(p, 200, 0, &m); CHECK(add == 3 + 8 + 9); p += add;
+          memset(&c, 0, sizeof c); strcpy(c.jid, "4917699999999@s.whatsapp.net"); strcpy(c.name, "Neu"); c.name_src = HS_NAME_PUSH; c.last_ts = 1800000001u;
+          add = hf_chat_record(p, 200, &c); CHECK(add > 10); p += add;
+          add = hf_msg_record(p, 200, ref31.n_chats, &m); p += add;
+          memset(&back, 0, sizeof back);
+          rc = hf_read(file, (uint32_t)(p - file), &rd);
+          CHECK(rc == (int)(ref31.n_chats + kept) + 3 && back.n_chats == ref31.n_chats + 1);
+          CHECK(back.chat[0].n == ref.chat[0].n + (ref.chat[0].n < HS_MSGS_PER_CHAT) && back.chat[0].m[back.chat[0].n - 1].ts == 1800000000u && strcmp(back.chat[0].m[back.chat[0].n - 1].text, "vom Amiga") == 0);   /* appended to chat 0 */
+          CHECK(strcmp(back.chat[ref31.n_chats].jid, "4917699999999@s.whatsapp.net") == 0 && back.chat[ref31.n_chats].n == 1 && back.chat[ref31.n_chats].name_src == HS_NAME_PUSH); }
+    }
     printf("%s: %d checks, %d failures\n", fails ? "FAIL" : "PASS", checks, fails);
     return fails ? 1 : 0;
+}
+
+/* hf_read callbacks: rebuild an hs_result */
+int chat_cb(void *ctx, uint32_t idx, const char *jid, const char *alt, const char *name, uint32_t ts, int grp, int arch, int src)
+{
+    hs_result *r = ctx; hs_chat *c;
+    if (idx >= HS_MAX_CHATS) return 0;
+    c = &r->chat[idx]; r->n_chats = idx + 1;
+    strcpy(c->jid, jid); strcpy(c->alt, alt); strcpy(c->name, name); c->last_ts = ts; c->is_group = (uint8_t)grp; c->archived = (uint8_t)arch; c->name_src = (uint8_t)src;
+    return 1;
+}
+int msg_cb(void *ctx, uint32_t idx, uint32_t ts, int from_me, int kind, const char *text, uint32_t len)
+{
+    hs_result *r = ctx; hs_chat *c; hs_msg *m; uint32_t i;
+    if (idx >= r->n_chats) return 0;
+    c = &r->chat[idx];
+    if (c->n == HS_MSGS_PER_CHAT) { for (i = 1; i < HS_MSGS_PER_CHAT; i++) c->m[i - 1] = c->m[i]; c->n--; }
+    m = &c->m[c->n++]; m->ts = ts; m->from_me = (uint8_t)from_me; m->kind = (uint8_t)kind; m->len = (uint8_t)len; memcpy(m->text, text, len); m->text[len] = 0;
+    return 1;
 }

@@ -17,6 +17,7 @@
 #include "inflate.h"
 #include "nextkeys.h"
 #include "../proto/signal.h"      /* not "signal.h": vbcc would take the C library header of the same name first */
+#include "histsync.h"
 
 /* whatsmeow socket/constants.go */
 static const uint8_t wa_header[4] = { 'W', 'A', 6, 3 };
@@ -1120,11 +1121,80 @@ static int send_receipt(const wab_node *n, const char *sender_user)
 
 static void jid_user(char *dst, uint32_t cap, const wab_jid *j) { uint32_t i; for (i = 0; i < j->user.len && i + 1 < cap; i++) dst[i] = (char)j->user.p[i]; dst[i] = 0; }
 
+/* ---- the history bootstrap (proto/histsync.h, docs/SIGNAL.md 7) ---- */
+static void hist_progress(int phase, uint32_t pct) { if (io->on_progress) io->on_progress(io->ctx, phase, pct); }
+static uint32_t hist_pct_next;
+/* wa_inflate_yield: the heartbeat (pongs, keepalive pings, socket drain, GUI ticks) and the percentage every 5 % */
+static void hist_yield(void *ctx, uint32_t done, uint32_t total)
+{
+    uint32_t pct; (void)ctx;
+    CRYPTO_YIELD();
+    pct = total ? done / (total / 100 + 1) : 0;
+    if (pct >= hist_pct_next && pct < 100) { hist_pct_next = pct + 5; hist_progress(WA_HIST_PARSE, pct); }
+}
+/* whatsmeow SendProtocolMessageReceipt(id, "hist_sync"): <receipt id type=hist_sync to=<our number>@s.whatsapp.net/> */
+static int send_hist_receipt(const wab_node *n)
+{
+    static wab_node rc; static wab_attr a[3]; const wab_value *id = wab_get_attr(n, "id");
+    if (!id || !io->creds) return 1;
+    wab_node_init(&rc, "receipt");
+    a[0].key = wab_s("id"); a[0].val = *id;
+    a[1].key = wab_s("type"); a[1].val = wab_text("hist_sync");
+    a[2].key = wab_s("to"); a[2].val = wab_jid_value(io->creds->jid_user, WA_SERVER_JID, 0);
+    rc.attrs = a; rc.n_attrs = 3;
+    io->receipts_sent++;
+    return send_node(&rc, "history receipt");
+}
+/* the decrypted, unpadded plaintext of a long message: a HistorySyncNotification with the inline payload is inflated
+ * through the window straight into the parser and the result handed to on_history; anything else is logged and dropped.
+ * *is_hist = 1 when it was a history sync (parsed or not). */
+static void handle_history(const uint8_t *pt, uint32_t plen, int *is_hist)
+{
+    const uint8_t *payload; uint32_t zlen, sync_type, out_len = 0, t0 = ms(), kept = 0, i; int proto_type, e, ok;
+    uint8_t *window; hs_parser *hp; hs_result *hr;
+    *is_hist = 0;
+    if (!hs_find_payload(pt, plen, &payload, &zlen, &sync_type, &proto_type)) {
+        char text[200];
+        message_text(pt, plen, text, sizeof text, 0);
+        wa_fmt(line, sizeof line, "msg: long message decrypted (%u bytes): %s%s - not an inline history bootstrap, receipted and dropped", plen, text, proto_type == 5 ? " (history sync without inline payload: a blob download, not implemented)" : ""); logl(line);
+        hist_progress(WA_HIST_DONE, 0);
+        return;
+    }
+    *is_hist = 1;
+    wa_fmt(line, sizeof line, "history: HistorySyncNotification type %u with a %u-byte inline payload (zlib) in a %u-byte message: inflating and parsing", sync_type, zlen, plen); logl(line);
+    window = (uint8_t *)io->hist_alloc(io->ctx, WA_INFLATE_WINDOW); hp = (hs_parser *)io->hist_alloc(io->ctx, sizeof *hp); hr = (hs_result *)io->hist_alloc(io->ctx, sizeof *hr);
+    if (!window || !hp || !hr) {
+        wa_fmt(line, sizeof line, "history: no memory for the window + parser + result (%u + %u + %u bytes): the bootstrap is dropped", (uint32_t)WA_INFLATE_WINDOW, (uint32_t)sizeof *hp, (uint32_t)sizeof *hr); logl(line);
+        if (window) io->hist_free(io->ctx, window, WA_INFLATE_WINDOW); if (hp) io->hist_free(io->ctx, hp, sizeof *hp); if (hr) io->hist_free(io->ctx, hr, sizeof *hr);
+        hist_progress(WA_HIST_DONE, 0);
+        return;
+    }
+    hs_init(hp, hr);
+    hist_pct_next = 0; hist_progress(WA_HIST_PARSE, 0);
+    wa_inflate_yield = hist_yield;
+    e = wa_inflate_stream(payload, zlen, window, hs_sink, hp, &out_len);
+    wa_inflate_yield = 0;
+    ok = e == WA_INFLATE_OK && hs_finish(hp);
+    if (!ok) {
+        wa_fmt(line, sizeof line, "history: FAILED after %T s: %s%s%s (%u of %u compressed bytes, %u bytes out, %u conversations seen): dropped", ms() - t0, wa_inflate_errstr(e),
+               hp->error ? ", parser: " : "", hp->error ? hs_errstr(hp->error) : "", zlen, zlen, out_len, hr->conversations_seen); logl(line);
+        hist_progress(WA_HIST_DONE, 0);
+    } else {
+        for (i = 0; i < hr->n_chats; i++) kept += hr->chat[i].n;
+        io->hist_received++; io->hist_chats = hr->n_chats; io->hist_msgs = kept; io->d_history = ms() - t0;
+        wa_fmt(line, sizeof line, "history: %u -> %u bytes in %T s: %u conversations (%u kept, %u older dropped, %u without messages), %u messages (%u kept), %u pushnames (%u used)",
+               zlen, out_len, io->d_history, hr->conversations_seen, hr->n_chats, hr->chats_dropped, hr->chats_empty, hr->messages_seen, kept, hr->pushnames_seen, hr->pushnames_used); logl(line);
+        hist_progress(WA_HIST_DONE, 100);
+        if (io->on_history) io->on_history(io->ctx, hr, sync_type, io->d_history);
+    }
+    io->hist_free(io->ctx, window, WA_INFLATE_WINDOW); io->hist_free(io->ctx, hp, sizeof *hp); io->hist_free(io->ctx, hr, sizeof *hr);
+}
+
 /* an incoming <message>: decrypt the <enc> child with the sender's session, print the text, answer with a receipt */
 static int handle_message(const wab_node *n)
 {
     const wab_value *from = wab_get_attr(n, "from"), *part = wab_get_attr(n, "participant"), *enc_type; const wab_node *enc = 0; uint32_t i, plen = 0, used = 0, elen;
-    char user[32], idb[32], ty[16], alt_user[32]; const char *rep_user = user; int lid, is_pk, r, alt_lid = 0, via_alt = 0, rep_lid, structural; uint32_t nrecv0; uint8_t pend0, valid0, rk0[32]; sig_session *s, *alt = 0, *second = 0; static heartbeat hb; uint32_t t0;
+    char user[32], idb[32], ty[16], alt_user[32]; const char *rep_user = user; int lid, is_pk, r, alt_lid = 0, via_alt = 0, rep_lid, structural, big; uint32_t nrecv0; uint8_t pend0, valid0, rk0[32], *pt = msg_plain; sig_session *s, *alt = 0, *second = 0; static heartbeat hb; uint32_t t0;
     if (!from || from->kind != WAB_JID) { logl("msg: <message> without a from JID, acknowledged"); return send_ack(n); }
     if (wab_str_eq(&from->jid.server, "g.us") || wab_str_eq(&from->jid.server, "broadcast") || wab_str_eq(&from->jid.server, "newsletter")) {
         wa_fmt(line, sizeof line, "msg: %s message id %s from %s (sender keys are out of scope): acknowledged, not decrypted", wab_str_eq(&from->jid.server, "g.us") ? "group" : "broadcast/newsletter",
@@ -1146,9 +1216,11 @@ static int handle_message(const wab_node *n)
     if (enc->val.kind != WAB_BYTES && enc->val.kind != WAB_STR) { logl("msg: <enc> without content, acknowledged"); return send_ack(n); }
     elen = enc->val.str.len;
     /* the ciphertext is dumped as hex only when the decryption fails (below): two log lines cost ~0.8 s on the A500 */
-    if (elen > SIG_BODY_MAX + 160) {
-        /* longer than this build decrypts (SIG_BODY_MAX inner bytes; a prekey message adds ~140): the phone's inline
-           history bootstrap is such a message (166 KB live). Acknowledged so the server stops re-sending it, lost. */
+    big = elen > SIG_BODY_MAX + 160;
+    if (big && !io->hist_alloc) {
+        /* longer than the small path decrypts (SIG_BODY_MAX inner bytes; a prekey message adds ~140) and no memory hooks for
+           the long path: the phone's inline history bootstrap is such a message (166 KB live). Acknowledged so the server
+           stops re-sending it, lost. */
         wa_fmt(line, sizeof line, "msg: message %s from %s:%u (%s, %u bytes%s) is longer than this build decrypts (%u): acknowledged and receipted, lost",
                attr_cstr(n, "id", idb, sizeof idb), user, (uint32_t)from->jid.device, is_pk ? "pkmsg" : "msg", elen, wab_get_attr(n, "offline") ? ", offline" : "", (uint32_t)SIG_BODY_MAX); logl(line);
         io->msgs_deferred++;
@@ -1184,11 +1256,15 @@ static int handle_message(const wab_node *n)
     if (nrecv0) { for (i = 0; i < 32; i++) rk0[i] = s->cur.recv[nrecv0 - 1].ratchet_pub[i]; }
     heartbeat_init(&hb, &w, io->now_ms, 4000, hb_send, 0); hb.poll = drain_poll;
     heartbeat_arm(&hb);
-    r = sig_decrypt(s, &me_local, is_pk, enc->val.str.p, elen, msg_plain, sizeof msg_plain, &plen, &used);
+    /* the long path (docs/SIGNAL.md 7): the body is decrypted in place in the receive buffer, pt points into it afterwards */
+    if (big) { wa_fmt(line, sizeof line, "msg: %u bytes: the long path decrypts it in place (HMAC over the body, AES-CBC in the receive buffer, yielding)", elen); logl(line); hist_progress(WA_HIST_DECRYPT, 0); }
+    r = big ? sig_decrypt_inplace(s, &me_local, is_pk, (uint8_t *)enc->val.str.p, elen, &pt, &plen, &used)
+            : sig_decrypt(s, &me_local, is_pk, enc->val.str.p, elen, msg_plain, sizeof msg_plain, &plen, &used);
     if (r != SIG_OK && r != SIG_ERR_OLD_COUNTER && second) {
         wa_fmt(line, sizeof line, "msg: %s after %T s in the session stored under the %s: trying the one under the %s", sig_errstr(r), ms() - t0, via_alt ? (alt_lid ? "LID" : "number") : (lid ? "LID" : "number"),
                via_alt ? (lid ? "LID" : "number") : (alt_lid ? "LID" : "number")); logl(line);
-        r = sig_decrypt(second, &me_local, is_pk, enc->val.str.p, elen, msg_plain, sizeof msg_plain, &plen, &used);
+        r = big ? sig_decrypt_inplace(second, &me_local, is_pk, (uint8_t *)enc->val.str.p, elen, &pt, &plen, &used)
+                : sig_decrypt(second, &me_local, is_pk, enc->val.str.p, elen, msg_plain, sizeof msg_plain, &plen, &used);
         if (r == SIG_OK) { sig_session *t = s; s = second; second = t; via_alt = !via_alt; }
     }
     heartbeat_disarm(); io->pongs += hb.sent;
@@ -1199,6 +1275,7 @@ static int handle_message(const wab_node *n)
            stored credentials, prekeys and sessions (host) is worth more than any guess - live run 13 was solved that way */
         for (i = 0; i < elen && i < (elen <= 1200 ? elen : 100); i += 100) { char pfx[40]; wa_fmt(pfx, sizeof pfx, "enc %s %u/%u: ", is_pk ? "pkmsg" : "msg", i, elen); log_hex(pfx, enc->val.str.p + i, elen - i < 100 ? elen - i : 100); }
         io->msgs_failed++;
+        if (big) { hist_progress(WA_HIST_DONE, 0); io->msgs_deferred++; if (!send_ack(n)) return 0; return send_receipt(n, user); }   /* like the dropped long message: no re-delivery (a retry would cost 166 KB per login) */
         return send_ack(n);
     }
     structural = !valid0 || used || s->cur.n_recv != nrecv0 || s->cur.has_pending != pend0 || (second && via_alt);
@@ -1220,7 +1297,19 @@ static int handle_message(const wab_node *n)
       } }
     if (structural) save_sessions(); else sessions_dirty = 1;
     if (used) { wa_fmt(line, sizeof line, "msg: one-time prekey %u consumed, %u left in the record", used, io->prekeys ? io->prekeys->n : 0u); logl(line); if (io->save_prekeys) io->save_prekeys(io->ctx); }
-    if (!wa_unpad(msg_plain, &plen)) { logl("msg: decrypted, but the WhatsApp padding is invalid: acknowledged"); io->msgs_failed++; return send_ack(n); }
+    if (!wa_unpad(pt, &plen)) { logl("msg: decrypted, but the WhatsApp padding is invalid: acknowledged"); io->msgs_failed++; if (big) hist_progress(WA_HIST_DONE, 0); return send_ack(n); }
+    if (big) {
+        /* the history bootstrap or another long protocol message: parsed with the heartbeat running (a minute on the 68000),
+           then the message receipt and, for a history sync, whatsmeow's hist_sync receipt to our own number */
+        int is_hist;
+        heartbeat_init(&hb, &w, io->now_ms, 4000, hb_send, 0); hb.poll = drain_poll;
+        heartbeat_arm(&hb);
+        handle_history(pt, plen, &is_hist);
+        heartbeat_disarm(); io->pongs += hb.sent;
+        if (hb.error) { logl("history: the connection failed while the bootstrap was parsed"); return 0; }
+        if (!send_receipt(n, user)) return 0;
+        return is_hist ? send_hist_receipt(n) : 1;
+    }
     {
         char text[200], fromstr[48];
         int have = message_text(msg_plain, plen, text, sizeof text, 0);
@@ -1494,8 +1583,8 @@ static const char *post_summary(void)
 {
     static char s[256];
     flush_sessions();
-    wa_fmt(s, sizeof s, "; server prekeys %u + %u uploaded, %s, %u stanzas, %u acks, %u texts sent, %u received, %u undecryptable, %u too long, %u KB received%s", io->server_prekeys, io->prekeys_uploaded,
-           io->active_set ? "active" : "not active", io->frames_after_login, io->acks_sent, io->msgs_sent, io->msgs_received, io->msgs_failed, io->msgs_deferred, io->rx_bytes / 1024, io->messages_seen && !io->sessions ? ", messages waiting" : "");
+    wa_fmt(s, sizeof s, "; server prekeys %u + %u uploaded, %s, %u stanzas, %u acks, %u texts sent, %u received, %u undecryptable, %u too long, %u history (%u chats), %u KB received%s", io->server_prekeys, io->prekeys_uploaded,
+           io->active_set ? "active" : "not active", io->frames_after_login, io->acks_sent, io->msgs_sent, io->msgs_received, io->msgs_failed, io->msgs_deferred, io->hist_received, io->hist_chats, io->rx_bytes / 1024, io->messages_seen && !io->sessions ? ", messages waiting" : "");
     return s;
 }
 
@@ -1684,7 +1773,7 @@ int wa_probe_run(wa_probe_io *pio)
     io->paired_now = io->logged_in = 0; io->t_qr_shown = io->t_pair_success = io->d_verify = io->d_sign = io->t_sign_sent = io->t_515 = io->t_login_connect = io->t_login_accepted = 0; io->qr_shown = 0;
     io->server_prekeys = io->prekeys_uploaded = io->t_active = io->frames_after_login = io->acks_sent = io->messages_seen = 0; io->have_server_prekeys = io->active_set = 0;
     iq_counter = 0; iq_prefix[0] = 0;
-    io->msgs_sent = io->msgs_received = io->msgs_failed = io->msgs_deferred = io->receipts_sent = io->sessions_started = 0; io->d_session = io->d_encrypt = io->d_decrypt = 0;
+    io->msgs_sent = io->msgs_received = io->msgs_failed = io->msgs_deferred = io->receipts_sent = io->sessions_started = 0; io->d_session = io->d_encrypt = io->d_decrypt = 0; io->hist_received = io->hist_chats = io->hist_msgs = io->d_history = 0;
     io->t_msg_sent = io->t_msg_ack = io->t_msg_receipt = io->t_msg_received = 0; last_msg_id[0] = 0;
     if (io->sessions && !io->sessions_loaded) { sig_store_init(io->sessions); io->sessions_loaded = 1; }
     if (io->mode == WA_MODE_PAIR && io->creds) local_init();
@@ -1726,7 +1815,7 @@ static void sim_open(wa_probe_io *pio)
     io->server_prekeys = io->prekeys_uploaded = io->t_active = io->frames_after_login = io->acks_sent = io->messages_seen = 0; io->have_server_prekeys = io->active_set = 0;
     iq_counter = 0; iq_prefix[0] = 0;
     if (!rng.instantiated) drbg_instantiate(&rng, io->seed, io->seed_len);
-    io->msgs_sent = io->msgs_received = io->msgs_failed = io->msgs_deferred = io->receipts_sent = io->sessions_started = 0; io->d_session = io->d_encrypt = io->d_decrypt = 0;
+    io->msgs_sent = io->msgs_received = io->msgs_failed = io->msgs_deferred = io->receipts_sent = io->sessions_started = 0; io->d_session = io->d_encrypt = io->d_decrypt = 0; io->hist_received = io->hist_chats = io->hist_msgs = io->d_history = 0;
     io->t_msg_sent = io->t_msg_ack = io->t_msg_receipt = io->t_msg_received = 0; last_msg_id[0] = 0;
     if (io->sessions && !io->sessions_loaded) { sig_store_init(io->sessions); io->sessions_loaded = 1; }
     if (io->mode == WA_MODE_PAIR && io->creds) local_init();

@@ -45,6 +45,8 @@
 #include "prekeys.h"
 #include "nextkeys.h"
 #include "signal.h"
+#include "histsync.h"
+#include "histfile.h"
 
 static int fd = -1, tunnel, tun_in = -1, tun_out = -1;
 static wa_creds creds; static const char *creds_path;
@@ -75,6 +77,21 @@ static int chat_input(void *ctx, char *line, uint32_t cap)
     return 1;
 }
 static void chat_recv(void *ctx, const char *from, const char *text) { (void)ctx; printf("\n*** %s: %s\n\n", from, text); fflush(stdout); }
+/* the history bootstrap (docs/SIGNAL.md 7): memory from the heap, the result to HISTORY (default build/tachyon.history) */
+static void log_line(void *ctx, const char *s);
+static const char *history_path;
+static void *hist_alloc(void *ctx, uint32_t n) { (void)ctx; return malloc(n); }
+static void hist_free(void *ctx, void *p, uint32_t n) { (void)ctx; (void)n; free(p); }
+static void on_progress(void *ctx, int phase, uint32_t pct) { char l[80]; (void)ctx; if (phase == WA_HIST_PARSE && pct % 25) return; snprintf(l, sizeof l, "history: %s %u %%", phase == WA_HIST_DECRYPT ? "decrypting" : phase == WA_HIST_PARSE ? "parsing" : "done", pct); log_line(0, l); }
+static void on_history(void *ctx, const struct hs_result *r, uint32_t sync_type, uint32_t d_ms)
+{
+    static uint8_t file[HF_ALL_MAX]; uint32_t n = hf_write_all(file, sizeof file, r), i; FILE *f; char l[200]; (void)ctx;
+    for (i = 0; i < r->n_chats && i < 5; i++) { const hs_chat *c = &r->chat[i]; snprintf(l, sizeof l, "history: chat %u: %s \"%s\" (%u messages, last %u)%s", i, c->jid, c->name, c->n, c->last_ts, c->n ? ": " : ""); if (c->n) { size_t o = strlen(l); snprintf(l + o, sizeof l - o, "\"%s\"", c->m[c->n - 1].text); } log_line(0, l); }
+    f = n ? fopen(history_path, "wb") : 0;
+    if (f) { fwrite(file, 1, n, f); fclose(f); snprintf(l, sizeof l, "history: %s written (%u bytes, %u chats, sync type %u, parsed in %u ms)", history_path, n, r->n_chats, sync_type, d_ms); }
+    else snprintf(l, sizeof l, "history: cannot write %s", history_path);
+    log_line(0, l);
+}
 
 /* the stored record is about to be used: delete it first (single use) */
 static void consume_nextkeys(void *ctx) { (void)ctx; if (nextkeys_path) { remove(nextkeys_path); printf("keys: %s consumed (deleted)\n", nextkeys_path); } }
@@ -248,6 +265,8 @@ int main(int argc, char **argv)
          * <active/>, further lines are read from stdin while online (LINGER seconds, "/quit" ends it early) */
         sessions_path = getenv("SESSIONS") && *getenv("SESSIONS") ? getenv("SESSIONS") : "build/tachyon.sessions";
         io.sessions = &sessions; io.sessions_loaded = 0; io.save_sessions = write_sessions; io.chat_recv = chat_recv;
+        history_path = getenv("HISTORY") && *getenv("HISTORY") ? getenv("HISTORY") : "build/tachyon.history";
+        io.hist_alloc = hist_alloc; io.hist_free = hist_free; io.on_history = on_history; io.on_progress = on_progress;
         {   static uint8_t srec[SIG_STORE_MAX_SIZE + 1]; FILE *sf = fopen(sessions_path, "rb");
             if (sf) {
                 size_t n = fread(srec, 1, sizeof srec, sf); fclose(sf);

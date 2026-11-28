@@ -23,6 +23,7 @@
 #include "prekeys.h"
 #include "inflate.h"
 #include "../proto/signal.h"
+#include "histsync.h"
 #include "ed25519.h"
 
 int wa_probe_sim_pair(wa_probe_io *pio, const uint8_t *first_frame, uint32_t len);
@@ -48,7 +49,7 @@ static int coalesce_n = 2;
 static uint32_t fat_frame;                                                        /* F/G: a frame of this many bytes (longer than a TLS record) leads the message */
 static int fat_batch; static uint32_t fat_first; static int enc_notice;      /* chat scenario: <notification type=encrypt><count value=2/> after the phone's messages -> upload as idle work */                                 /* F/G: the "offline batch" after <active/>: fat frame + 6 fat notifications in one message */
 static uint32_t fat_size; static int fat_real;                                    /* the fat frame: a real 40 KB stanza (F, decoded and acknowledged) or garbage longer than the core's buffer (G, skipped) */
-static uint8_t fatbuf[65536]; static uint32_t fat_len;                            /* F: the encoded fat stanza */
+static uint8_t fatbuf[200000]; static uint32_t fat_len; static int fat_hist;       /* F: the encoded fat stanza; H: the phone's 144 KB history pkmsg */
 static uint8_t big[262144]; static uint32_t big_len, big_off, rx_total;           /* the WebSocket message being served in chunks */
 static uint32_t slow_chunk, slow_ms;                                              /* F: the message trickles in (chunk bytes every slow_ms), as the 68000's TLS layer delivers it */
 static int closed_by_server, closed_after_queue, stage, codes_shown, ticks, pongs, keepalives, acks, signs, errors, closes;
@@ -91,6 +92,18 @@ static void chat_recv(void *ctx, const char *from, const char *text)
 }
 /* the chat interface's callbacks (bench/wa_probe_amiga.c sets them; here they only record what the core reports) */
 static int gui_sim;                                   /* 1 = the fake server also sends a read receipt for our message */
+/* H: the history bootstrap's result and progress */
+static int hist_cb_n, hist_pct_n, hist_pct_last, hist_pct_phase_bad, hist_allocs, hist_frees; static uint32_t hist_cb_chats, hist_cb_msgs, hist_cb_type, hist_cb_ms; static char hist_c0_jid[48], hist_c0_name[48], hist_c0_text[200];
+static void *sim_hist_alloc(void *ctx, uint32_t n) { (void)ctx; hist_allocs++; return malloc(n); }
+static void sim_hist_free(void *ctx, void *p, uint32_t n) { (void)ctx; (void)n; hist_frees++; free(p); }
+static void sim_on_progress(void *ctx, int phase, uint32_t pct) { (void)ctx; hist_pct_n++; if (phase == WA_HIST_PARSE && (int)pct < hist_pct_last) hist_pct_phase_bad++; if (phase == WA_HIST_PARSE) hist_pct_last = (int)pct; if (phase == WA_HIST_DONE) hist_pct_last = (int)pct; }
+static void sim_on_history(void *ctx, const hs_result *r, uint32_t sync_type, uint32_t d_ms)
+{
+    uint32_t i; (void)ctx;
+    hist_cb_n++; hist_cb_chats = r->n_chats; hist_cb_type = sync_type; hist_cb_ms = d_ms; hist_cb_msgs = 0;
+    for (i = 0; i < r->n_chats; i++) hist_cb_msgs += r->chat[i].n;
+    if (r->n_chats) { snprintf(hist_c0_jid, sizeof hist_c0_jid, "%s", r->chat[0].jid); snprintf(hist_c0_name, sizeof hist_c0_name, "%s", r->chat[0].name); snprintf(hist_c0_text, sizeof hist_c0_text, "%s", r->chat[0].n ? r->chat[0].m[r->chat[0].n - 1].text : ""); }
+}
 static int st_n; static int st_seq[16]; static uint32_t tm_last, tm_n;
 static int txt_n; static char txt_user[32], txt_name[32], txt_utf8[2][200]; static uint32_t txt_ts, txt_dev; static int txt_lid;
 static int snt_n, snt_ok; static char snt_id[2][32], snt_text[2][64]; static int ack_n, ack_st[8]; static char gack_id[8][32]; static int cit_calls;
@@ -275,6 +288,10 @@ static int io_send(void *ctx, const uint8_t *p, uint32_t n)
                 else if (wab_str_eq(&nd->tag, "receipt")) {
                     const wab_value *to = wab_get_attr(nd, "to"); int k = receipts < 2 ? receipts : 1;
                     receipts++;
+                    if (fat_hist) {   /* H: the message receipt to the LID the bootstrap came from, then the hist_sync receipt to our own number */
+                        CHECK(to && to->kind == WAB_JID && to->jid.device == 0 && (receipts == 1 ? wab_str_eq(&to->jid.user, "123456789012345") && wab_str_eq(&to->jid.server, "lid")
+                                                                                 : wab_str_eq(&to->jid.user, "4917612345678") && wab_str_eq(&to->jid.server, "s.whatsapp.net")));
+                    } else
                     CHECK(to && to->kind == WAB_JID && to->jid.device == 0 && (receipts == 1 ? wab_str_eq(&to->jid.user, "4917612345678") && wab_str_eq(&to->jid.server, "s.whatsapp.net")
                                                                              : wab_str_eq(&to->jid.user, "123456789012345") && wab_str_eq(&to->jid.server, "lid")));   /* the receipt goes to the address the message came from */
                     CHECK(wab_get_attr(nd, "participant") == 0 && wab_get_attr(nd, "recipient") == 0);
@@ -363,7 +380,18 @@ static int io_send(void *ctx, const uint8_t *p, uint32_t n)
                            the core's buffer, skipped) followed by six 3 KB notifications (acknowledged), then the marker */
                         static uint8_t blob[3000], bigblob[40000]; static wab_node fn[6], fc[6], fatn, fatc; static wab_attr fa[6][4], fta[4]; static char ids[6][12]; static wab_node ib, off; static wab_attr ia[1], oa[1]; int k;
                         memset(blob, 0x5b, sizeof blob); memset(bigblob, 0x5c, sizeof bigblob);
-                        if (fat_real) {
+                        if (fat_real && fat_hist) {
+                            /* H: <message from=<LID>:0 id type=text t notify><enc v=2 type=pkmsg>hist_pkmsg</enc></message>, the phone's bootstrap */
+                            static uint8_t *hb; static uint32_t hl; static wab_node hm, he; static wab_attr ha[5], hea[2];
+                            if (!hb) { hb = malloc(200000); hl = vec("hist_pkmsg", hb, 200000); }
+                            CHECK(hl > 100000);
+                            wab_node_init(&he, "enc"); hea[0].key = wab_s("v"); hea[0].val = wab_text("2"); hea[1].key = wab_s("type"); hea[1].val = wab_text("pkmsg"); he.attrs = hea; he.n_attrs = 2; he.val = wab_bytes(hb, hl);
+                            wab_node_init(&hm, "message");
+                            ha[0].key = wab_s("from"); ha[0].val = wab_jid_value("123456789012345", "lid", 0); ha[1].key = wab_s("id"); ha[1].val = wab_text("HIST00000000001");
+                            ha[2].key = wab_s("type"); ha[2].val = wab_text("text"); ha[3].key = wab_s("t"); ha[3].val = wab_text("1764300004"); ha[4].key = wab_s("offline"); ha[4].val = wab_text("1");
+                            hm.attrs = ha; hm.n_attrs = 5; hm.val.kind = WAB_LIST; hm.children = &he; hm.n_children = 1;
+                            CHECK(wab_encode_frame(&hm, fatbuf, sizeof fatbuf, &fat_len) == WAB_OK && fat_len > hl);
+                        } else if (fat_real) {
                             wab_node_init(&fatn, "notification"); fta[0].key = wab_s("from"); fta[0].val = wab_jid_value("", "s.whatsapp.net", 0);
                             fta[1].key = wab_s("id"); fta[1].val = wab_text("FATBIG0001"); fta[2].key = wab_s("type"); fta[2].val = wab_text("server_sync"); fta[3].key = wab_s("t"); fta[3].val = wab_text("1764300003");
                             fatn.attrs = fta; fatn.n_attrs = 4;
@@ -433,7 +461,7 @@ static int saved; static void save_creds(void *ctx) { (void)ctx; saved++; }
 
 static void reset(wa_probe_io *io, wa_creds *creds)
 {
-    qhead = qtail = 0; closed_by_server = 0; closed_after_queue = 0; coalesce = 0; coalesce_n = 2; fat_frame = 0; fat_batch = 0; fat_first = 0xffffffffu; fat_size = 0; fat_real = 0; fat_len = 0; fat_acked = 0; big_len = big_off = 0; rx_total = 0; rx_before_batch = 0; slow_chunk = slow_ms = 0; io->drain_quiet_ms = 0; stage = 1; codes_shown = ticks = pongs = keepalives = acks = signs = errors = closes = 0; sign_len = 0; saved = 0;
+    qhead = qtail = 0; closed_by_server = 0; closed_after_queue = 0; coalesce = 0; coalesce_n = 2; fat_frame = 0; fat_batch = 0; fat_first = 0xffffffffu; fat_size = 0; fat_real = 0; fat_hist = 0; fat_len = 0; fat_acked = 0; big_len = big_off = 0; rx_total = 0; rx_before_batch = 0; slow_chunk = slow_ms = 0; io->drain_quiet_ms = 0; stage = 1; codes_shown = ticks = pongs = keepalives = acks = signs = errors = closes = 0; sign_len = 0; saved = 0;
     err_code[0] = err_text[0] = 0;
     memset(creds, 0, sizeof *creds); test_identity(&creds->id);
     io->creds = creds; io->creds_loaded = 1; io->paired_now = 0;
@@ -444,8 +472,12 @@ static void reset(wa_probe_io *io, wa_creds *creds)
 int main(int argc, char **argv)
 {
     static wa_probe_io io; static wa_creds creds; static uint8_t seed[64]; FILE *f; int r;
-    if (argc != 3 && argc != 4) { printf("usage: wa_pair_sim <pair_device_iq.bin> <pair_success_iq.bin> [signal_vectors.txt]\n"); return 2; }
-    if (argc == 4) { f = fopen(argv[3], "rb"); if (!f) { printf("cannot open %s\n", argv[3]); return 2; } vec_text = malloc(65536); vec_len = (uint32_t)fread(vec_text, 1, 65535, f); vec_text[vec_len] = 0; fclose(f); }
+    if (argc < 3 || argc > 5) { printf("usage: wa_pair_sim <pair_device_iq.bin> <pair_success_iq.bin> [signal_vectors.txt [histsync_vectors.txt]]\n"); return 2; }
+    if (argc >= 4) {   /* both vector files into one text */
+        int a; vec_text = malloc(2 << 20); vec_len = 0;
+        for (a = 3; a < argc; a++) { f = fopen(argv[a], "rb"); if (!f) { printf("cannot open %s\n", argv[a]); return 2; } vec_len += (uint32_t)fread(vec_text + vec_len, 1, (2u << 20) - 1 - vec_len, f); fclose(f); }
+        vec_text[vec_len] = 0;
+    }
     clock_gettime(CLOCK_MONOTONIC, &t0);
     f = fopen(argv[1], "rb"); pd_frame = malloc(4096); pd_len = (uint32_t)fread(pd_frame, 1, 4096, f); fclose(f);
     f = fopen(argv[2], "rb"); ps_frame = malloc(4096); ps_len = (uint32_t)fread(ps_frame, 1, 4096, f); fclose(f);
@@ -624,6 +656,41 @@ int main(int argc, char **argv)
         CHECK(strcmp(ack_id[1], "FAT0000005") == 0 && strcmp(ack_class[1], "notification") == 0);
         CHECK(io.frames_after_login == 3 + 3 + 6 + 1);                         /* 3 results, 3 small, 6 fat, the <ib offline> marker (the skipped frame is not counted) */
         CHECK(fat_frame == 0 && fat_batch == 0 && big_off == big_len);
+    }
+    /* ---- H: the history bootstrap (docs/SIGNAL.md 7): a freshly paired companion gets the phone's 144 KB pkmsg from its LID
+     * in the offline batch (tools/signalvectors -mode hist: libsignal + whatsmeow protos); X3DH as responder on our prekey 5,
+     * decrypted in place in the receive buffer, inflated through the window into the parser; on_history gets 32 chats, the
+     * message receipt goes to the LID, the hist_sync receipt to our number, the six stanzas behind it are acknowledged ---- */
+    if (vec_text && strstr(vec_text, "hist_pkmsg=")) {
+        wab_node n; wab_attr a[2]; uint8_t b[256]; uint32_t l; int i; uint8_t jid0[64], name0[64], text0[200];
+        printf("--- H: history bootstrap: 144 KB pkmsg decrypted in place, inflated, parsed, 32 chats, receipts ---\n");
+        reset(&io, &creds); creds.paired = 1; strcpy(creds.jid_user, "4917612345678"); creds.jid_device = 7; strcpy(creds.lid_user, "123456789012345"); creds.lid_device = 7; counts = 1;
+        fat_batch = 1; fat_real = 1; fat_hist = 1;
+        wa_prekeys_init(&prekeys);
+        { wa_prekey *k = &prekeys.k[prekeys.n++]; k->id = 5; for (i = 0; i < 32; i++) k->priv[i] = (uint8_t)(i * 37 + 23); k->priv[0] &= 248; k->priv[31] &= 127; k->priv[31] |= 64; x25519_base_comb(k->pub, k->priv); k->uploaded = 1; prekeys.next_id = 6; }
+        { hmac_drbg prng; drbg_instantiate(&prng, seed, sizeof seed); wa_prekeys_generate(&prekeys, 3, &prng); }
+        sig_store_init(&sessions);
+        io.sessions = &sessions; io.sessions_loaded = 1; io.save_sessions = save_sessions; io.chat_recv = chat_recv; io.chat_input = 0; io.chat_user = 0; io.chat_send = 0; io.linger_ms = 1500;
+        io.hist_alloc = sim_hist_alloc; io.hist_free = sim_hist_free; io.on_history = sim_on_history; io.on_progress = sim_on_progress;
+        hist_cb_n = hist_pct_n = hist_pct_last = hist_pct_phase_bad = hist_allocs = hist_frees = 0; receipts = sessions_saved = recv_n = 0; memset(rcpt_type, 0, sizeof rcpt_type); memset(rcpt_id, 0, sizeof rcpt_id);
+        wab_node_init(&n, "success"); a[0].key = wab_s("t"); a[0].val = wab_text("1764300000"); a[1].key = wab_s("lid"); a[1].val = wab_jid_value("123456789012345", "lid", 7); n.attrs = a; n.n_attrs = 2;
+        CHECK(wab_encode_frame(&n, b, sizeof b, &l) == WAB_OK);
+        r = wa_probe_sim_login(&io, b, l);
+        printf("%s\n", io.result);
+        CHECK(r == 1 && io.logged_in && actives == 1);
+        CHECK(io.hist_received == 1 && io.hist_chats == 32 && io.msgs_received == 0 && io.msgs_failed == 0 && io.msgs_deferred == 0 && io.sessions_started == 0);
+        CHECK(hist_cb_n == 1 && hist_cb_chats == 32 && hist_cb_type == 0 && hist_cb_msgs == io.hist_msgs && hist_cb_msgs > 100 && hist_cb_ms > 0);
+        CHECK(hist_allocs == 3 && hist_frees == 3);                              /* window, parser, result: taken and given back */
+        CHECK(hist_pct_n >= 6 && hist_pct_phase_bad == 0 && hist_pct_last == 100);  /* decrypt, parse 0..95 ascending, done 100 */
+        l = vec("hist_c0_jid", jid0, 63); jid0[l] = 0; l = vec("hist_c0_name", name0, 63); name0[l] = 0;
+        { uint8_t nb[4]; char nm[32]; CHECK(vec("hist_c0_n", nb, 4) == 4 && nb[3] > 0); snprintf(nm, sizeof nm, "hist_c0_m%u_text", (unsigned)nb[3] - 1); l = vec(nm, text0, 199); text0[l] = 0; }
+        CHECK(strcmp(hist_c0_jid, (const char *)jid0) == 0 && strcmp(hist_c0_name, (const char *)name0) == 0 && strcmp(hist_c0_text, (const char *)text0) == 0);   /* the newest chat and its newest text */
+        CHECK(receipts == 2 && io.receipts_sent == 2 && strcmp(rcpt_type[0], "sender") == 0 && strcmp(rcpt_id[0], "HIST00000000001") == 0 && strcmp(rcpt_type[1], "hist_sync") == 0 && strcmp(rcpt_id[1], "HIST00000000001") == 0);
+        CHECK(stanza_acks == 9 && io.acks_sent == 9);                            /* notification + status + receipt + 6 fat notifications; the bootstrap itself is receipted, not acked */
+        CHECK(io.frames_after_login == 3 + 3 + 7 + 1);
+        CHECK(wa_prekeys_find(&prekeys, 5) == 0 && sessions.n == 1 && sessions_saved >= 1);   /* X3DH as responder consumed prekey 5; one session, keyed by the number */
+        { sig_session *num = sig_store_get(&sessions, "4917612345678", 0, 0, 0); const sig_entry *e = num ? sig_store_entry(&sessions, num) : 0; CHECK(num && e && strcmp(e->alt, "123456789012345") == 0); }
+        fat_hist = 0;
     }
     printf("%s: %d checks, %d failures\n", fails ? "FAIL" : "PASS", checks, fails);
     return fails ? 1 : 0;

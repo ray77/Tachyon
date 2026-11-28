@@ -29,6 +29,8 @@
 #include "../../proto/creds.c"
 #include "../../proto/prekeys.c"
 #include "../../proto/inflate.c"
+#include "../../proto/histsync.c"
+#include "../../proto/histfile.c"
 #include "../../proto/nextkeys.c"
 #include "../../proto/signal.c"
 #include "../../ui/qr.c"

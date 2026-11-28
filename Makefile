@@ -104,10 +104,10 @@ FAST ?= 1024   # Fast RAM of the emulated machine in KiB for run-probe (2048 = t
 WAIP ?= $(shell dig +short web.whatsapp.com | grep -E '^[0-9.]+$$' | head -1)
 PROBE_CORE := tests/wa_probe_core.c tests/wa_probe_core.h tests/certs/wa_rsa_chain.h tests/vectors/wa_client_payload.h
 # pairing (docs/PROTOCOL.md 11): the protocol modules and the QR encoder are part of the probe since the pair mode
-PROBE_PROTO := proto/wabinary.c proto/identity.c proto/clientpayload.c proto/pairing.c proto/creds.c proto/prekeys.c proto/inflate.c proto/nextkeys.c proto/signal.c ui/qr.c
+PROBE_PROTO := proto/wabinary.c proto/identity.c proto/clientpayload.c proto/pairing.c proto/creds.c proto/prekeys.c proto/inflate.c proto/nextkeys.c proto/signal.c proto/histsync.c proto/histfile.c ui/qr.c
 PROBE_INC := -Itests -Iproto -Iui
 # every header the probe builds include: a changed constant (WA_PLATFORM_TYPE, 2026-11-27) must rebuild the A500 binary
-PROBE_HDR := tests/wa_probe_core.h proto/wabinary.h proto/identity.h proto/clientpayload.h proto/pairing.h proto/creds.h proto/prekeys.h proto/inflate.h proto/nextkeys.h proto/signal.h proto/pb.h ui/qr.h
+PROBE_HDR := tests/wa_probe_core.h proto/wabinary.h proto/identity.h proto/clientpayload.h proto/pairing.h proto/creds.h proto/prekeys.h proto/inflate.h proto/nextkeys.h proto/signal.h proto/histsync.h proto/histfile.h proto/pb.h ui/qr.h
 build/wa_probe: tests/wa_probe.c $(PROBE_CORE) $(PROBE_PROTO) $(PROBE_HDR) $(CRYPTO_SRC) crypto/ref/heartbeat.h crypto/ref/tls13.h
 	@mkdir -p build
 	$(HOSTCC) $(HOST_CFLAGS) $(PROBE_INC) tests/wa_probe.c tests/wa_probe_core.c $(PROBE_PROTO) $(CRYPTO_SRC) -o $@
@@ -143,7 +143,7 @@ build/wa_pair_sim: tests/wa_pair_sim.c tests/clientpayload_test.c $(PROBE_CORE) 
 
 .PHONY: pair-sim
 pair-sim: build/wa_pair_sim
-	./build/wa_pair_sim tests/vectors/pair_device_iq.bin tests/vectors/pair_success_iq.bin tests/vectors/signal_vectors.txt
+	./build/wa_pair_sim tests/vectors/pair_device_iq.bin tests/vectors/pair_success_iq.bin tests/vectors/signal_vectors.txt tests/vectors/histsync_vectors.txt
 	go run ./tools/pairvectors -mode verify-sign -in build/pair_sim_sign.bin -ref tests/vectors/pair_success_iq.bin
 	go run ./tools/signalvectors -mode check-message -in build/msg_pkmsg.bin -want 'Hallo vom Amiga'   # libsignal (the phone) decrypts what the core sent
 
@@ -213,9 +213,9 @@ inflate-test: build/inflate_test
 
 # history bootstrap parser (proto/histsync.c, docs/SIGNAL.md 7): whatsmeow's own HistorySync encoding streamed through inflate
 .PHONY: histsync-test
-build/histsync_test: tests/histsync_test.c proto/histsync.c proto/histsync.h proto/inflate.c proto/inflate.h proto/pb.h
+build/histsync_test: tests/histsync_test.c proto/histsync.c proto/histsync.h proto/histfile.c proto/histfile.h proto/inflate.c proto/inflate.h proto/pb.h
 	@mkdir -p build
-	$(HOSTCC) $(HOST_CFLAGS) -fsanitize=address,undefined -Iproto tests/histsync_test.c proto/histsync.c proto/inflate.c -o $@
+	$(HOSTCC) $(HOST_CFLAGS) -fsanitize=address,undefined -Iproto tests/histsync_test.c proto/histsync.c proto/histfile.c proto/inflate.c -o $@
 histsync-test: build/histsync_test
 	./build/histsync_test tests/vectors/histsync_bootstrap.bin tests/vectors/histsync_vectors.txt
 
