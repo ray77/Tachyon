@@ -795,6 +795,7 @@ static void finish(void)
 {
     BPTR done;
     store_idle();
+    notify_idle();                                                       /* a write that ended during the last computation is logged, not "in flight" */
     if (notify_inflight) { char l[64]; wa_fmt(l, sizeof l, "sound: a write is still in flight at exit (%u ms)", now_ms() - notify_t0, 0); log_line(0, l); }
     else if (notify_plays) { char l[64]; wa_fmt(l, sizeof l, "sound: %u notifications played, last io_Error %u", (uint32_t)notify_plays, (uint32_t)snd_last_error()); log_line(0, l); }
     snd_close();
