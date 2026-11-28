@@ -114,7 +114,10 @@ PAIR_NEXT=${PAIR_NEXT:-$ROOT/build/tachyon-a500.next}               # key materi
                                                                      # Amiga deletes it before use; a missing file after the run deletes ours)
 rm -f "$DH0/tachyon.next"
 PAIR_SESSIONS=${PAIR_SESSIONS:-$ROOT/build/tachyon-a500.sessions}       # Signal sessions (docs/SIGNAL.md), copied both ways
+STORE_CHATS=${STORE_CHATS:-$ROOT/build/tachyon-a500.chats}              # the local history (docs/STORE.md): chats + message log, copied both ways
+STORE_MSGS=${STORE_MSGS:-$ROOT/build/tachyon-a500.msgs}                 # (live run 21: rm -rf "$WORK" above had erased them at every start)
 if [ "$PAIR" = 1 ]; then printf 'pair\n' > "$DH0/pair.txt"; [ -f "$PAIR_CREDS" ] && cp "$PAIR_CREDS" "$DH0/tachyon.creds"; [ -f "$PAIR_PREKEYS" ] && cp "$PAIR_PREKEYS" "$DH0/tachyon.prekeys"; [ -f "$PAIR_NEXT" ] && cp "$PAIR_NEXT" "$DH0/tachyon.next"; [ -f "$PAIR_SESSIONS" ] && cp "$PAIR_SESSIONS" "$DH0/tachyon.sessions"; fi
+[ -f "$STORE_CHATS" ] && cp "$STORE_CHATS" "$DH0/tachyon.chats"; [ -f "$STORE_MSGS" ] && cp "$STORE_MSGS" "$DH0/tachyon.msgs"
 # the interim chat (make run-chat): CHAT_TO = the peer's number (digits, device 0 = the phone), CHAT_SEND = one text sent
 # after <active/>, CHAT_LINGER = seconds online; lines typed in the emulated console window are sent too
 if [ -n "${CHAT_TO:-}" ]; then printf '%s\n%s\n%s\n' "$CHAT_TO" "${CHAT_SEND:-}" "${CHAT_LINGER:-180}" > "$DH0/chat.txt"; fi
@@ -157,6 +160,7 @@ if [ -f "$DH0/tlscache.bin" ] && [ -f "$DH0/done" ]; then cp "$DH0/tlscache.bin"
 if [ "$PAIR" = 1 ] && [ -f "$DH0/tachyon.creds" ]; then cp "$DH0/tachyon.creds" "$PAIR_CREDS" && echo "(credentials saved to $PAIR_CREDS)"; fi
 if [ "$PAIR" = 1 ] && [ -f "$DH0/tachyon.prekeys" ]; then cp "$DH0/tachyon.prekeys" "$PAIR_PREKEYS" && echo "(prekeys saved to $PAIR_PREKEYS)"; fi
 if [ "$PAIR" = 1 ] && [ -f "$DH0/tachyon.sessions" ]; then cp "$DH0/tachyon.sessions" "$PAIR_SESSIONS" && echo "(signal sessions saved to $PAIR_SESSIONS)"; fi
+if [ -f "$DH0/tachyon.chats" ]; then cp "$DH0/tachyon.chats" "$STORE_CHATS"; [ -f "$DH0/tachyon.msgs" ] && cp "$DH0/tachyon.msgs" "$STORE_MSGS"; echo "(local history saved to $STORE_CHATS / $STORE_MSGS)"; fi
 if [ "$PAIR" = 1 ]; then
   if [ -f "$DH0/tachyon.next" ] && [ -f "$DH0/done" ]; then cp "$DH0/tachyon.next" "$PAIR_NEXT" && echo "(next connection's keys saved to $PAIR_NEXT)";
   else rm -f "$PAIR_NEXT"; fi
