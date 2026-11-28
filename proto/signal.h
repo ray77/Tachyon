@@ -69,6 +69,8 @@ typedef struct sig_state {
     uint32_t local_regid, remote_regid;
     uint8_t root[32];
     uint8_t send_priv[32], send_pub[32], send_ck[32]; uint32_t send_index, prev_counter;
+    uint8_t send_stale;                         /* a DH ratchet step was received, its sending half (our new ratchet key pair, the
+                                                   sending chain) is still to be derived: at the next encrypt or sig_session_settle */
     sig_recv_chain recv[SIG_RECV_CHAINS]; uint32_t n_recv;      /* newest last; the oldest is dropped */
     sig_skipped_key skipped[SIG_SKIPPED]; uint32_t n_skipped;   /* oldest first; the oldest is dropped */
     uint32_t pend_opk_id, pend_spk_id; uint8_t pend_base_pub[32];   /* pend_opk_id 0 = none */
@@ -90,6 +92,7 @@ typedef struct sig_local {
     uint32_t spk_id; const uint8_t *spk_priv, *spk_pub;
     struct wa_prekeys *prekeys;                 /* one-time prekeys with their private halves, or 0 */
     void (*random)(void *ctx, uint8_t *out, uint32_t n); void *rctx;   /* fresh ratchet / base keys */
+    int (*keypair)(void *ctx, uint8_t priv[32], uint8_t pub[32]);       /* optional: a precomputed, clamped X25519 key pair (1), else random + base mult */
 } sig_local;
 
 /* <user jid=..><registration/><type/><identity/><skey><id/><value/><signature/></skey>[<key><id/><value/></key>]</user>
@@ -99,6 +102,11 @@ int sig_bundle_from_node(sig_bundle *b, const wab_node *user);
 void sig_session_init(sig_session *s);                                           /* empty: no state */
 int  sig_session_has_state(const sig_session *s);
 int  sig_session_pending(const sig_session *s);                                   /* our prekey message is still unanswered */
+/* The receiving half of a DH ratchet step (one X25519 ladder) happens when the message arrives; the sending half (a
+ * fresh ratchet key pair and the sending chain, one more ladder) is deferred to the next sig_encrypt or to this call -
+ * libsignal derives both at once, the resulting state is identical. 1 = work was done (the record changed). */
+int  sig_session_settle(sig_session *s, const sig_local *me);
+int  sig_session_stale(const sig_session *s);                                     /* a sending half is pending */
 /* 1 if this session decrypts the message without a DH step or X3DH: a msg whose ratchet key one of its receive chains
  * knows, or a pkmsg whose base key started one of its states. Cheap (a parse and compares): it picks the session to try
  * first when one device is stored under two addresses (phone number and LID). */

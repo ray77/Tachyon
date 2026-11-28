@@ -75,6 +75,7 @@ static void x3dh_derive(uint8_t root[32], uint8_t chain[32], const uint8_t dh1[3
 
 static void keygen(const sig_local *me, uint8_t priv[32], uint8_t pub[32])
 {
+    if (me->keypair && me->keypair(me->rctx, priv, pub)) return;      /* precomputed in idle time */
     me->random(me->rctx, priv, 32);
     sig_clamp(priv);
     x25519_base_comb(pub, priv);
@@ -120,6 +121,7 @@ int sig_bundle_from_node(sig_bundle *b, const wab_node *user)
 void sig_session_init(sig_session *s) { sig_zero(s, sizeof *s); }
 int  sig_session_has_state(const sig_session *s) { return s->cur.valid != 0; }
 int  sig_session_pending(const sig_session *s) { return s->cur.valid && s->cur.has_pending; }
+int  sig_session_stale(const sig_session *s) { return s->cur.valid && s->cur.send_stale; }
 void sig_session_absorb(sig_session *dst, const sig_session *src) { if (src->cur.valid) { dst->prev = src->cur; dst->has_prev = 1; } }
 
 static void archive(sig_session *s)
@@ -162,11 +164,13 @@ static aes_key ak;
 
 static void mac_update_ident(hmac_sha256_ctx *c, const uint8_t pub[32]) { uint8_t t = 0x05; hmac_sha256_update(c, &t, 1); hmac_sha256_update(c, pub, 32); }
 
+static void settle_sending_chain(sig_state *st, const sig_local *me);
 int sig_encrypt(sig_session *s, const sig_local *me, const uint8_t *pt, uint32_t len, uint8_t *out, uint32_t cap, uint32_t *outlen, int *is_pkmsg)
 {
     sig_state *st = &s->cur; uint8_t ckey[32], mkey[32], iv[16], key33[33]; hmac_sha256_ctx hc; pb_writer w; uint32_t i, pad, blen, n;
-    *outlen = 0; *is_pkmsg = 0; (void)me;
+    *outlen = 0; *is_pkmsg = 0;
     if (!st->valid) return SIG_ERR_NO_SESSION;
+    if (st->send_stale) settle_sending_chain(st, me);        /* the deferred half of the last ratchet step */
     pad = 16 - (len & 15); blen = len + pad;
     if (blen > SIG_BODY_MAX) return SIG_ERR_BUFFER;
     chain_message_keys(st->send_ck, ckey, mkey, iv);
@@ -279,6 +283,25 @@ static void cbc_decrypt_inplace(aes_key *k, const uint8_t iv[16], uint8_t *buf, 
     sig_zero(ivc, 16); sig_zero(next, 16);
 }
 
+/* the sending half of a DH ratchet step (getOrCreateChainKey's second part): our fresh ratchet key pair, the sending chain
+ * from the root key with the peer's newest ratchet key. Deferred from the receive; same result, later. */
+static void settle_sending_chain(sig_state *st, const sig_local *me)
+{
+    uint8_t np[32], npub[32];
+    if (!st->send_stale) return;
+    if (!st->n_recv) { st->send_stale = 0; return; }
+    keygen(me, np, npub);
+    root_create_chain(st->root, st->send_ck, np, st->recv[st->n_recv - 1].ratchet_pub);
+    sig_cp(st->send_priv, np, 32); sig_cp(st->send_pub, npub, 32); st->send_index = 0; st->send_stale = 0;
+    sig_zero(np, 32);
+}
+int sig_session_settle(sig_session *s, const sig_local *me)
+{
+    if (!sig_session_stale(s)) return 0;
+    settle_sending_chain(&s->cur, me);
+    return 1;
+}
+
 /* SessionCipher.DecryptWithState on one state (the caller hands a copy and commits on success). pt = 0: the body is
  * decrypted in place inside `in` (sig_decrypt_inplace), *pt_out then points into it; otherwise into pt[0..cap). */
 static int decrypt_with_state(sig_state *st, const sig_local *me, const uint8_t *in, uint32_t len, uint8_t *pt, uint32_t cap, uint8_t **pt_out, uint32_t *ptlen)
@@ -288,17 +311,18 @@ static int decrypt_with_state(sig_state *st, const sig_local *me, const uint8_t 
     if ((r = parse_message(in, len, &m, inplace ? 0xffffffffu : SIG_BODY_MAX)) != SIG_OK) return r;
     ch = find_chain(st, m.ratchet);
     if (!ch) {
-        /* DH ratchet (getOrCreateChainKey): receiver chain with our current ratchet key, then a fresh sending chain */
-        uint8_t rck[32], np[32], npub[32];
+        /* DH ratchet (getOrCreateChainKey): receiver chain with our current ratchet key now (one ladder); the fresh
+           sending chain is deferred (send_stale) to the next encrypt or sig_session_settle - the peer cannot ratchet
+           again before it has seen our new key, so nothing observes the difference */
+        uint8_t rck[32];
+        if (st->send_stale) settle_sending_chain(st, me);     /* a second new key before we answered: libsignal's order */
         root_create_chain(st->root, rck, st->send_priv, m.ratchet);
-        keygen(me, np, npub);
         if (st->n_recv == SIG_RECV_CHAINS) { drop_skipped_of(st, st->recv[0].ratchet_pub); for (i = 1; i < SIG_RECV_CHAINS; i++) st->recv[i - 1] = st->recv[i]; st->n_recv--; }
         ch = &st->recv[st->n_recv++];
         sig_cp(ch->ratchet_pub, m.ratchet, 32); sig_cp(ch->ck, rck, 32); ch->index = 0;
         st->prev_counter = st->send_index - 1;      /* libsignal-go: max(index-1, 0) on uint32 wraps to 0xFFFFFFFF for a fresh chain */
-        root_create_chain(st->root, st->send_ck, np, m.ratchet);
-        sig_cp(st->send_priv, np, 32); sig_cp(st->send_pub, npub, 32); st->send_index = 0;
-        sig_zero(rck, 32); sig_zero(np, 32);
+        st->send_stale = 1;
+        sig_zero(rck, 32);
     }
     /* message keys (getOrCreateMessageKeys) */
     if (ch->index > m.counter) {
@@ -503,7 +527,7 @@ static void wb(sig_wcur *c, const uint8_t *s, uint32_t n) { sig_cp(c->p + c->o, 
 static void write_state(sig_wcur *c, const sig_state *s)
 {
     uint32_t i;
-    w8(c, s->valid); w8(c, s->has_pending); wb(c, s->local_ident, 32); wb(c, s->remote_ident, 32); w32(c, s->local_regid); w32(c, s->remote_regid);
+    w8(c, (uint32_t)s->valid | (s->send_stale ? 2u : 0u)); w8(c, s->has_pending); wb(c, s->local_ident, 32);   /* bit 1: the sending half of a ratchet step is pending */ wb(c, s->remote_ident, 32); w32(c, s->local_regid); w32(c, s->remote_regid);
     wb(c, s->root, 32); wb(c, s->send_priv, 32); wb(c, s->send_pub, 32); wb(c, s->send_ck, 32); w32(c, s->send_index); w32(c, s->prev_counter);
     w32(c, s->n_recv); for (i = 0; i < SIG_RECV_CHAINS; i++) { wb(c, s->recv[i].ratchet_pub, 32); wb(c, s->recv[i].ck, 32); w32(c, s->recv[i].index); }
     w32(c, s->n_skipped); for (i = 0; i < SIG_SKIPPED; i++) { const sig_skipped_key *k = &s->skipped[i]; wb(c, k->ratchet_pub, 32); w32(c, k->counter); wb(c, k->cipher, 32); wb(c, k->mac, 32); wb(c, k->iv, 16); }
@@ -516,7 +540,7 @@ static void rb(sig_rcur *c, uint8_t *d, uint32_t n) { sig_cp(d, c->p + c->o, n);
 static int read_state(sig_rcur *c, sig_state *s)
 {
     uint32_t i;
-    s->valid = (uint8_t)r8(c); s->has_pending = (uint8_t)r8(c); rb(c, s->local_ident, 32); rb(c, s->remote_ident, 32); s->local_regid = r32(c); s->remote_regid = r32(c);
+    { uint32_t v = r8(c); s->valid = (uint8_t)(v & 1); s->send_stale = (uint8_t)((v >> 1) & 1); if (v > 3) s->valid = 2; } s->has_pending = (uint8_t)r8(c); rb(c, s->local_ident, 32); rb(c, s->remote_ident, 32); s->local_regid = r32(c); s->remote_regid = r32(c);
     rb(c, s->root, 32); rb(c, s->send_priv, 32); rb(c, s->send_pub, 32); rb(c, s->send_ck, 32); s->send_index = r32(c); s->prev_counter = r32(c);
     s->n_recv = r32(c); for (i = 0; i < SIG_RECV_CHAINS; i++) { rb(c, s->recv[i].ratchet_pub, 32); rb(c, s->recv[i].ck, 32); s->recv[i].index = r32(c); }
     s->n_skipped = r32(c); for (i = 0; i < SIG_SKIPPED; i++) { sig_skipped_key *k = &s->skipped[i]; rb(c, k->ratchet_pub, 32); k->counter = r32(c); rb(c, k->cipher, 32); rb(c, k->mac, 32); rb(c, k->iv, 16); }

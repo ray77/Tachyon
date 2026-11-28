@@ -94,6 +94,13 @@ static int dec_eq(sig_session *s, const sig_local *me, const char *name, int is_
     if (r != SIG_OK) printf("      error: %s\n", sig_errstr(r));
     return r == SIG_OK;
 }
+/* the deferred sending half of a ratchet step: settling makes the state equal to libsignal's eager one */
+static void settle_eq(sig_session *s, const sig_local *l, const char *who, int expect)
+{
+    int was = sig_session_stale(s), done = sig_session_settle(s, l); char n[96];
+    sprintf(n, "%s: %s", who, expect ? "ratchet step received, sending half settled on request" : "no ratchet step pending");
+    check(was == expect && done == expect && !sig_session_stale(s) && !sig_session_settle(s, l), n);
+}
 static void state_eq(const sig_state *st, const char *prefix, const char *who)
 {
     char n[80];
@@ -108,6 +115,7 @@ int main(int argc, char **argv)
 {
     static sig_session alice, bob, saved, probe; static script ra, rb; static sig_store store, store2; static uint8_t rec[SIG_STORE_MAX_SIZE], bad[SIG_STORE_MAX_SIZE];
     sig_local la, lb; sig_bundle b; int r, is_pk; uint32_t i, n, rejected;
+    memset(&la, 0, sizeof la); memset(&lb, 0, sizeof lb);                     /* keypair = 0: random + base mult */
     load(argc > 1 ? argv[1] : "tests/vectors/signal_vectors.txt");
     if (argc > 2) load(argv[2]);
     printf("%d vectors\n", nvecs);
@@ -143,6 +151,7 @@ int main(int argc, char **argv)
     dec_eq(&bob, &lb, "s1_pkmsg1", 1, "bob");
     check(sig_session_knows(&bob, 1, B("s1_pkmsg2"), V("s1_pkmsg2")->len), "bob: knows() = 1 for the second prekey message of the same base key");
     check(used == U("bob_opk_id") && bob_pk.n == 0, "bob: one-time prekey 42 consumed and removed from the record");
+    settle_eq(&bob, &lb, "bob", 1);
     state_eq(&bob.cur, "s1_bob1", "bob");
     check(bob.cur.remote_regid == U("alice_regid") && eqv(bob.cur.remote_ident, 32, "alice_ident_pub") && eqv(bob.cur.base_key, 32, "s1_alice_base_pub"), "bob: remote identity, registration id, base key");
     dec_eq(&bob, &lb, "s1_pkmsg2", 1, "bob");
@@ -158,6 +167,7 @@ int main(int argc, char **argv)
     dec_eq(&alice, &la, "s1_msg2", 0, "alice");
     check(sig_session_knows(&alice, 0, B("s1_msg1"), V("s1_msg1")->len) && sig_session_knows(&alice, 0, B("s1_msg3"), V("s1_msg3")->len), "alice: knows() = 1 for the other messages of that chain (no DH step)");
     check(alice.cur.n_skipped == 1 && alice.cur.skipped[0].counter == 0 && !alice.cur.has_pending, "alice: key for counter 0 kept, prekey message acknowledged by Bob's answer");
+    settle_eq(&alice, &la, "alice", 1);
     state_eq(&alice.cur, "s1_alice2", "alice");
     dec_eq(&alice, &la, "s1_msg1", 0, "alice (skipped key)");
     check(alice.cur.n_skipped == 0, "alice: skipped key consumed");
@@ -169,10 +179,12 @@ int main(int argc, char **argv)
     enc_eq(&alice, &la, "s1_msg4", 0);
     push(&rb, "s1_bob2_ratchet_priv");
     dec_eq(&bob, &lb, "s1_msg4", 0, "bob");
+    settle_eq(&bob, &lb, "bob", 1);
     state_eq(&bob.cur, "s1_bob2", "bob");
     enc_eq(&bob, &lb, "s1_msg5", 0);
     push(&ra, "s1_alice3_ratchet_priv");
     dec_eq(&alice, &la, "s1_msg5", 0, "alice");
+    settle_eq(&alice, &la, "alice", 1);
     state_eq(&alice.cur, "s1_alice3", "alice");
 
     /* rejections: the state must not move (s1_msg6 is Bob's next message on this chain, not seen by Alice yet) */
@@ -212,22 +224,26 @@ int main(int argc, char **argv)
     dec_eq(&alice, &la, "s2_pkmsg1", 1, "alice (responder)");
     check(used == U("alice_opk_id") && alice_pk.n == 0, "alice: one-time prekey 5 consumed and removed");
     check(alice.has_prev && memcmp(&alice.prev, &saved.cur, sizeof saved.cur) == 0, "alice: the s1 state is archived unchanged");
+    settle_eq(&alice, &la, "alice", 1);                                        /* the responder steps on the initiator's first ratchet key too */
     state_eq(&alice.cur, "s2_alice1", "alice");
     {   /* the old session's last message arrives late: decrypted through the archived state, which is promoted */
         sig_session copy = alice;
-        push(&ra, "s1_alice_base_priv");       /* the attempt on the current state ratchets on a copy (draws a key) before the archived state is tried */
+        /* the attempt on the current state ratchets on a copy before the archived state is tried; libsignal draws a key
+           there, we defer the sending half and draw nothing */
         dec_eq(&copy, &la, "s1_msg6", 0, "alice (archived state)");
         check(copy.cur.send_index == saved.cur.send_index && memcmp(copy.prev.base_key, alice.cur.base_key, 32) == 0, "alice: archived state promoted, the new one archived");
     }
     enc_eq(&alice, &la, "s2_msg1", 0);
     push(&rb, "s2_bob2_ratchet_priv");
     dec_eq(&bob, &lb, "s2_msg1", 0, "bob");
+    settle_eq(&bob, &lb, "bob", 1);
     state_eq(&bob.cur, "s2_bob2", "bob");
     enc_eq(&bob, &lb, "s2_msg2", 0);
     push(&ra, "s2_alice2_ratchet_priv");
     dec_eq(&alice, &la, "s2_msg2", 0, "alice");
+    settle_eq(&alice, &la, "alice", 1);
     state_eq(&alice.cur, "s2_alice2", "alice");
-    check(ra.head == ra.n && rb.head == rb.n, "every scripted key pair consumed, none left: the RNG call order is libsignal's");
+    check(ra.head == ra.n && rb.head == rb.n, "every scripted key pair consumed, none left (one draw fewer than libsignal: none on the failed attempt)");
 
     /* a prekey message naming a one-time prekey we do not hold */
     saved = alice;
@@ -346,7 +362,7 @@ int main(int argc, char **argv)
         check(sig_session_knows(&h, 1, buf, hl), "hist: knows() = 1 afterwards (same base key)");
         r = sig_decrypt_inplace(&h, &lh, 1, buf, hl, &ppt, &pl, &used);
         check(r == SIG_ERR_OLD_COUNTER && memcmp(&h, &h0, sizeof h) == 0 && memcmp(buf, orig, hl) == 0, "hist: a repeated delivery is rejected as a duplicate, state and buffer untouched");
-        check(rh.head == rh.n, "hist: exactly one key pair drawn");
+        check(rh.head + 1 == rh.n && sig_session_stale(&h) && sig_session_settle(&h, &lh) == 1 && rh.head == rh.n, "hist: no key pair drawn on receipt, exactly one when the deferred sending half is settled");
         /* both paths agree on a small message: wa_pkmsg1 to a fresh Alice (prekey 5) */
         {   static sig_session a1, a2; static wa_prekeys p1, p2; sig_local l1 = la, l2 = la; static script r1, r2; uint8_t *small, *pp2 = 0; uint32_t sl = V("wa_pkmsg1")->len, l2n = 0;
             wa_prekeys_init(&p1); add_prekey(&p1, U("alice_opk_id"), B("alice_opk_priv"), B("alice_opk_pub")); l1.prekeys = &p1; r1.who = "a1"; l1.rctx = &r1; push(&r1, "alice_opk_priv");

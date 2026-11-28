@@ -933,12 +933,50 @@ static int next_chat_line(const char **user, uint32_t *device, int *lid)
 }
 
 static void core_random(void *ctx, uint8_t *out, uint32_t n) { (void)ctx; drbg_generate(&rng, out, n); }
+/* one X25519 key pair precomputed in idle time (x25519_base_comb, ~4 s on the 68000) for the next ratchet step or X3DH */
+static uint8_t kp_priv[32], kp_pub[32]; static int kp_ready;
+static int core_keypair(void *ctx, uint8_t priv[32], uint8_t pub[32])
+{
+    uint32_t i; (void)ctx;
+    if (!kp_ready) return 0;
+    for (i = 0; i < 32; i++) { priv[i] = kp_priv[i]; pub[i] = kp_pub[i]; kp_priv[i] = 0; }
+    kp_ready = 0;
+    return 1;
+}
+static void keypair_precompute(void)
+{
+    drbg_generate(&rng, kp_priv, 32);
+    kp_priv[0] &= 248; kp_priv[31] &= 127; kp_priv[31] |= 64;
+    x25519_base_comb(kp_pub, kp_priv);
+    kp_ready = 1;
+}
+/* the deferred sending half of a ratchet step for every session that received a new ratchet key: our fresh key pair and
+ * the sending chain (one ladder), computed while the line is idle instead of when the user's next line is typed */
+static void save_sessions(void);
+static int settle_stale_sessions(void)
+{
+    uint32_t i, t0; int n = 0; static heartbeat hb;
+    if (!io->sessions) return 1;
+    for (i = 0; i < io->sessions->n; i++) if (sig_session_stale(&io->sessions->e[i].s)) {
+        t0 = ms();
+        heartbeat_init(&hb, &w, io->now_ms, 4000, hb_send, 0); hb.poll = drain_poll;
+        heartbeat_arm(&hb);
+        sig_session_settle(&io->sessions->e[i].s, &me_local);
+        heartbeat_disarm(); io->pongs += hb.sent;
+        wa_fmt(line, sizeof line, "ratchet: sending chain for %s:%u derived in idle time (%T s, %u pongs)", io->sessions->e[i].user, io->sessions->e[i].device, ms() - t0, hb.sent); logl(line);
+        n++;
+        if (hb.error) { logl("login: connection lost during the ratchet step"); return 0; }
+    }
+    if (n) save_sessions();
+    return 1;
+}
+static int stale_sessions(void) { uint32_t i; if (!io->sessions) return 0; for (i = 0; i < io->sessions->n; i++) if (sig_session_stale(&io->sessions->e[i].s)) return 1; return 0; }
 static void local_init(void)
 {
     const wa_identity *id = &io->creds->id;
     me_local.ident_priv = id->ident_priv; me_local.ident_pub = id->ident_pub; me_local.reg_id = id->reg_id;
     me_local.spk_id = id->spk_id; me_local.spk_priv = id->spk_priv; me_local.spk_pub = id->spk_pub;
-    me_local.prekeys = io->prekeys; me_local.random = core_random; me_local.rctx = 0;
+    me_local.prekeys = io->prekeys; me_local.random = core_random; me_local.rctx = 0; me_local.keypair = core_keypair;
 }
 static int user_is_ours(const char *user)
 {
@@ -1455,7 +1493,17 @@ static int prekeys_low(void) { return io->prekeys && io->prekeys_low_notice && i
 static int idle_work(void)
 {
     static heartbeat hb;
+    if (!settle_stale_sessions()) return 0;
     flush_sessions();
+    if (!kp_ready && (!io->sessions || !stale_sessions())) {
+        uint32_t t0 = ms();
+        heartbeat_init(&hb, &w, io->now_ms, 4000, hb_send, 0); hb.poll = drain_poll;
+        heartbeat_arm(&hb);
+        keypair_precompute();
+        heartbeat_disarm(); io->pongs += hb.sent;
+        wa_fmt(line, sizeof line, "keys: an X25519 key pair for the next ratchet step precomputed in %T s", ms() - t0); logl(line);
+        if (hb.error) { logl("login: connection lost during the key precomputation"); return 0; }
+    }
     if (prekeys_low() && !wa_prekeys_pending(io->prekeys) && io->prekeys->n < WA_PREKEYS_MAX) {
         if (!make_prekeys(io->prekeys_wanted, "while online, the server runs out")) return 0;
     }
@@ -1487,6 +1535,8 @@ static int idle_work_due(uint32_t left)
                   (io->prekeys && wa_prekeys_pending(io->prekeys) < io->prekeys_wanted && io->prekeys->n < WA_PREKEYS_MAX);
     if (prekeys_low()) return 1;                                                /* the server runs out of our prekeys: now */
     if (sessions_dirty && (left <= 5000 || ms() - last_activity >= 5000)) return 1;   /* the record: 5 s after the last message */
+    if (stale_sessions() && ms() - last_activity >= 3000) return 1;                /* the sending half of a ratchet step: 3 s after the message */
+    if (!kp_ready && io->logged_in && (left <= 90000 || ms() - last_activity >= 15000)) return 1;   /* a key pair for the next step */
     return pending && (left <= 90000 || ms() - last_activity >= 15000);
 }
 
