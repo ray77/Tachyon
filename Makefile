@@ -309,7 +309,7 @@ qr-test: build/qr_test build/qr-venv/.ok
 # client GUI (ui/gui.c, docs/UI.md "Client-Oberfläche") on the host screen (ui/screen_host.c): scripted session with
 # renderings build/gui-*.ppm; the Topaz 8 glyphs come from the Kickstart ROM (TOPAZ_ROM, placeholder font without one)
 GUI_SRC := ui/gui.c ui/font8.c ui/ftext.c ui/screen_host.c
-GUI_HDR := ui/gui.h ui/font8.h ui/ftext.h ui/screen.h ui/screen_host.h ui/host/exec/types.h
+GUI_HDR := ui/gui.h ui/emoji16.h ui/font8.h ui/ftext.h ui/screen.h ui/screen_host.h ui/host/exec/types.h
 GUI_HOST_CFLAGS := $(HOST_CFLAGS) -DTACHYON_HOST -Iui -Iui/host -Ibuild
 build/topaz8_font.h: tools/topaz_from_rom.py
 	@mkdir -p build
@@ -322,6 +322,11 @@ build/gui_test: tests/gui_test.c $(GUI_SRC) $(GUI_HDR) build/topaz8_font.h
 .PHONY: gui-test gui-png
 gui-test: build/gui_test
 	./build/gui_test build
+
+# the 16x8 emoji glyphs: regenerate ui/emoji16.h after editing the map, the pens or the shapes
+.PHONY: emoji16
+emoji16:
+	python3 tools/emoji16_gen.py ui/emoji_pens.txt ui/emoji_shapes.txt ui/emoji_map.txt ui/emoji16.h
 
 # bubble-shape variants for the user to pick from (tests/gui_bubbles.c): build/gui-bubbles-*.png + one comparison
 build/gui_bubbles: tests/gui_bubbles.c $(GUI_SRC) $(GUI_HDR) build/topaz8_font.h
@@ -392,7 +397,7 @@ run: build/amiga/x25519bench
 # WhatsApp probe on the Amiga: the host probe's core over bsdsocket.library (net/bsdsock_io.c), TheWire13 as the
 # stack, FS-UAE's emulated A2065 on slirp (tools/run-fsuae-net.sh, docs/NETWORK.md). Network, several minutes.
 PROBE_UNITY := bench/amiga/wa_probe_unity.c
-build/amiga/wa_probe.s: $(PROBE_UNITY) $(CRYPTO_SRC) $(PROBE_CORE) $(PROBE_PROTO) $(PROBE_HDR) ui/screen.c ui/screen.h ui/amiga13.h ui/gui.c ui/gui.h ui/font8.c ui/font8.h ui/ftext.c ui/ftext.h net/bsdsock_io.c net/bsdsock_io.h net/bsdsocket13.h bench/wa_probe_amiga.c
+build/amiga/wa_probe.s: $(PROBE_UNITY) $(CRYPTO_SRC) $(PROBE_CORE) $(PROBE_PROTO) $(PROBE_HDR) ui/screen.c ui/screen.h ui/amiga13.h ui/gui.c ui/gui.h ui/emoji16.h ui/font8.c ui/font8.h ui/ftext.c ui/ftext.h net/bsdsock_io.c net/bsdsock_io.h net/bsdsocket13.h bench/wa_probe_amiga.c
 	@mkdir -p build/amiga
 	$(VC) $(VCFLAGS) $(PROBE_INC) $(PROBE_UNITY) -o=$@
 
@@ -494,7 +499,7 @@ run-screen: build/amiga/screen_demo
 
 # client GUI demo (ui/gui.c, docs/UI.md "Client-Oberfläche"): scripted conversation, timings of paint/scroll/key echo,
 # then 60 s interactive with a fake incoming message every 7 s; SYS:result.txt holds the numbers
-build/amiga/gui_demo.s: bench/amiga/gui_demo_unity.c bench/amiga/gui_demo.c ui/screen.c ui/screen.h ui/amiga13.h ui/gui.c ui/gui.h ui/font8.c ui/font8.h ui/ftext.c ui/ftext.h
+build/amiga/gui_demo.s: bench/amiga/gui_demo_unity.c bench/amiga/gui_demo.c ui/screen.c ui/screen.h ui/amiga13.h ui/gui.c ui/gui.h ui/emoji16.h ui/font8.c ui/font8.h ui/ftext.c ui/ftext.h
 	@mkdir -p build/amiga
 	$(VC) $(VCFLAGS) bench/amiga/gui_demo_unity.c -o=$@
 
@@ -508,7 +513,7 @@ run-gui: build/amiga/gui_demo
 	tools/run-fsuae.sh $< 150
 
 # the local store on the A500 (docs/STORE.md): three starts against SYS:tachyon.chats/.msgs, times of flush and load
-build/amiga/store_demo.s: bench/amiga/store_demo_unity.c bench/amiga/store_demo.c proto/store.c proto/store.h ui/screen.c ui/gui.c ui/gui.h ui/font8.c ui/ftext.c
+build/amiga/store_demo.s: bench/amiga/store_demo_unity.c bench/amiga/store_demo.c proto/store.c proto/store.h ui/screen.c ui/gui.c ui/gui.h ui/emoji16.h ui/font8.c ui/ftext.c
 	@mkdir -p build/amiga
 	$(VC) $(VCFLAGS) bench/amiga/store_demo_unity.c -o=$@
 

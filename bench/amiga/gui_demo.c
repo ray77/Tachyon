@@ -45,6 +45,7 @@ static ULONG ticks_now(void)
     return (ULONG)ds.ds_Days * (24UL * 60UL * 60UL * 50UL) + (ULONG)ds.ds_Minute * (60UL * 50UL) + (ULONG)ds.ds_Tick;
 }
 
+static void log_gui(const char *line) { out("gui: "); out(line); out("\n"); }
 static void step(int ok, const char *what) { out(ok ? "ok:   " : "FAIL: "); out(what); out("\n"); if (!ok) fails++; }
 
 /* "time: <name>: N x in T ms (U ms each)" */
@@ -67,6 +68,7 @@ static const struct line script[] = {
     { 0, 0, 100,  "Wie lange dauert der Login?" },
     { 0, 1, 103,  "47 Sekunden vom Programmstart. Drei X25519-Leitern \xC3\xA0 7,7 s, der Rest ist RSA und Netz." },
     { 1, 0, 120,  "Kommst du Samstag zum Stammtisch? Bring den A500 mit, die wollen alle WhatsApp auf dem 1084 sehen \xF0\x9F\x98\x8E" },
+    { 1, 0, 122,  "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBB \xE2\x9D\xA4\xEF\xB8\x8F \xF0\x9F\x8E\x89 \xF0\x9F\xA6\xA9 \xF0\x9F\x87\xA9\xF0\x9F\x87\xAA" },   /* thumbs up + skin tone, heart + VS16, party, flamingo (unknown), DE flag */
     { 1, 1, 125,  "Klar. Ich bringe auch das A2065-Kabel mit, falls das WLAN dort wieder spinnt." },
     { 1, 0, 130,  "Super. Thomas fragt, ob die Gruppen schon gehen." },
     { 1, 1, 132,  "Noch nicht - erst Einzelchats. Sender Keys kommen danach." },
@@ -130,6 +132,7 @@ int main(void)
     step(rc == 0, "gui_init (48 KiB arena)");
     out("info: text mode after init: "); out(gui_text_mode() == GUI_TEXT_FAST ? "fast (own renderer, ROM Topaz glyphs)" : "OS Text()"); out("\n");
     step(gui_text_mode() == GUI_TEXT_FAST, "fast text renderer available (font glyphs + planes)");
+    gui_set_log(log_gui);                           /* "emoji: unknown U+..." lines into the result file */
     gui_set_tz(3600);
     gui_set_time(now);
     gui_set_connection(GUI_CONN_ONLINE, "Demo ohne Netz - web.whatsapp.com simuliert");
@@ -184,6 +187,30 @@ int main(void)
     for (i = 0; i < 3; i++) gui_redraw_all();
     t1 = ticks_now();
     timing("gui_redraw_all repeated (fast renderer)", 3, t0, t1);
+    {   /* the emoji glyph path: one half cell (8 rows x 4 planes with mask), a one-cell text run, a one-cell fill */
+        static const UWORD g[8][5] = { { 0x0FF0, 0, 0x0FF0, 0, 0x0FF0 }, { 0x3FFC, 0, 0x3FFC, 0, 0x3FFC }, { 0x7FFE, 0, 0x7FFE, 0, 0x7FFE }, { 0x7FFE, 0, 0x7FFE, 0, 0x7FFE },
+                                       { 0x7FFE, 0, 0x7FFE, 0, 0x7FFE }, { 0x7FFE, 0, 0x7FFE, 0, 0x7FFE }, { 0x3FFC, 0, 0x3FFC, 0, 0x3FFC }, { 0x0FF0, 0, 0x0FF0, 0, 0x0FF0 } };
+        t0 = ticks_now(); for (i = 0; i < 100; i++) ftext_emoji(40, 16, &g[0][0], i & 1, 14); t1 = ticks_now();
+        timing("ftext_emoji one half cell", 100, t0, t1);
+        t0 = ticks_now(); for (i = 0; i < 100; i++) ftext_text(40, 26, 2, 14, (const UBYTE *)"x", 1, 0); t1 = ticks_now();
+        timing("ftext_text one cell", 100, t0, t1);
+        t0 = ticks_now(); for (i = 0; i < 100; i++) ftext_fill(40, 36, 1, 10, 14); t1 = ticks_now();
+        timing("ftext_fill one cell x 10 rows", 100, t0, t1);
+        t0 = ticks_now(); for (i = 0; i < 100; i++) ftext_plot(40, 46, 0xFF, 14); t1 = ticks_now();
+        timing("ftext_plot one cell row (4 byte writes)", 100, t0, t1);
+        t0 = ticks_now(); for (i = 0; i < 100; i++) ftext_text(40, 56, 2, 14, (const UBYTE *)"xxxxxxxx", 8, 0); t1 = ticks_now();
+        timing("ftext_text eight cells", 100, t0, t1);
+        t0 = ticks_now(); for (i = 0; i < 100; i++) { volatile int v = gui_chat_count(); (void)v; } t1 = ticks_now();
+        timing("gui_chat_count (an empty call)", 100, t0, t1);
+        { volatile int here = 0; out("info: addresses: code "); out_dec((ULONG)(void *)ftext_text); out(" stack "); out_dec((ULONG)&here); out(" planes "); out_dec((ULONG)ft_planes[0]); out(" (chip < 524288, fast >= 2097152)\n"); }
+    }
+        {   /* an incoming one-line message with three emoji against one with plain text: the glyph path (4 planes + mask) */
+            ULONG sum = 0, sum0 = 0; int k;
+            for (k = 0; k < 6; k++) { gui_add_message(gui_current_chat(), 0, BASE + 400 + k, "Emoji-Test \xF0\x9F\x98\x80 \xE2\x9D\xA4 \xF0\x9F\x91\x8D ok", -1, GUI_ST_READ); t0 = ticks_now(); gui_redraw_dirty(); t1 = ticks_now(); sum += t1 - t0; }
+            timing("incoming message with three emoji (glyph path)", 6, 0, sum);
+            for (k = 0; k < 6; k++) { gui_add_message(gui_current_chat(), 0, BASE + 410 + k, "Emoji-Test :) <3 +1 ok", -1, GUI_ST_READ); t0 = ticks_now(); gui_redraw_dirty(); t1 = ticks_now(); sum0 += t1 - t0; }
+            timing("the same message with ASCII instead of the emoji", 6, 0, sum0);
+        }
 
     /* ---- the same through graphics.library Text() ---- */
     gui_set_text_mode(GUI_TEXT_OS);

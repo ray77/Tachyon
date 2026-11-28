@@ -56,6 +56,17 @@ static void type_text(const char *latin1) { while (*latin1) key((UBYTE)*latin1++
 
 static unsigned char arena[48 * 1024];
 
+static int unknown_lines; static char last_log[64];
+static void count_log(const char *line) { unknown_lines++; snprintf(last_log, sizeof last_log, "%s", line); }
+
+/* pens inside the 16x8 block of an emoji at cell column col, glyph row y */
+static int block_pen_count(int col, int y, int pen)
+{
+    int x, r, k = 0;
+    for (r = 0; r < 8; r++) for (x = 0; x < 16; x++) if (scr_host_pixel(col * 8 + x, y + r) == pen) k++;
+    return k;
+}
+
 static void test_conversion(void)
 {
     UBYTE out[64]; char u[64]; int n;
@@ -64,11 +75,31 @@ static void test_conversion(void)
         n = gui_utf8_to_latin1((const UBYTE *)src, (int)strlen(src), out, sizeof out);
     }
     out[n] = 0;
-    CHECK(strcmp((char *)out, "Gr\xFC\xDF" "e \"Hallo\" :) EUR ?") == 0, "utf8->latin1: '%s'", out);
+    {   int g = gui_emoji_index(0x1F600), pz = gui_emoji_index(0x1F355); char want[64];
+        CHECK(g > 1 && pz > 1 && g != pz, "grinning face and pizza have glyphs (%d, %d)", g, pz);
+        snprintf(want, sizeof want, "Gr\xFC\xDF" "e \"Hallo\" %c%c EUR %c%c", 0x90 | (g >> 4), 0x80 | (g & 15), 0x90 | (pz >> 4), 0x80 | (pz & 15));
+        CHECK(strcmp((char *)out, want) == 0, "utf8->latin1 with emoji codes: n %d", n); }
     n = gui_utf8_to_latin1((const UBYTE *)"\xC3\xA4\xC3", 3, out, sizeof out);          /* truncated sequence */
     CHECK(n == 2 && out[0] == 0xE4 && out[1] == '?', "truncated utf8 -> ?");
     n = gui_utf8_to_latin1((const UBYTE *)"a\xE2\x80\x8D" "b\xEF\xB8\x8F", 8, out, sizeof out);  /* ZWJ, VS16 dropped */
     CHECK(n == 2 && out[0] == 'a' && out[1] == 'b', "joiners dropped: n %d", n);
+    /* normalisation: skin tone, VS16, keycap dropped; ZWJ sequence = first emoji; flag pair = one glyph; unknown = placeholder */
+    n = gui_utf8_to_latin1((const UBYTE *)"\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBB", 8, out, sizeof out);          /* thumbs up + medium-light skin */
+    CHECK(n == 2 && (out[0] & 0xF0) == 0x90 && gui_emoji_index(0x1F44D) == ((out[0] & 15) << 4 | (out[1] & 15)), "skin tone dropped: n %d", n);
+    n = gui_utf8_to_latin1((const UBYTE *)"\xE2\x9D\xA4\xEF\xB8\x8F", 6, out, sizeof out);                          /* red heart + VS16 */
+    CHECK(n == 2 && gui_emoji_index(0x2764) == ((out[0] & 15) << 4 | (out[1] & 15)), "VS16 dropped, heart glyph: n %d", n);
+    n = gui_utf8_to_latin1((const UBYTE *)"1\xEF\xB8\x8F\xE2\x83\xA3", 7, out, sizeof out);                        /* keycap 1 */
+    CHECK(n == 1 && out[0] == '1', "keycap: '1' stays, n %d", n);
+    n = gui_utf8_to_latin1((const UBYTE *)"\xF0\x9F\x87\xA9\xF0\x9F\x87\xAA!", 9, out, sizeof out);               /* DE flag */
+    CHECK(n == 3 && out[0] == 0x90 && out[1] == 0x81 && out[2] == '!', "flag pair -> flag glyph 1: n %d %02X %02X", n, out[0], out[1]);
+    unknown_lines = 0; gui_set_log(count_log);
+    n = gui_utf8_to_latin1((const UBYTE *)"\xF0\x9F\xA6\xA9\xF0\x9F\xA6\xA9", 8, out, sizeof out);               /* flamingo twice (not mapped) */
+    CHECK(n == 4 && out[0] == 0x90 && out[1] == 0x80 && unknown_lines == 1 && strcmp(last_log, "emoji: unknown U+1F9A9") == 0, "unknown emoji -> placeholder, logged once: n %d lines %d '%s'", n, unknown_lines, last_log);
+    n = gui_utf8_to_latin1((const UBYTE *)"\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7", 18, out, sizeof out);   /* man ZWJ woman ZWJ girl */
+    CHECK(n == 2 && unknown_lines == 2, "ZWJ family -> one glyph (placeholder for the man), one more log line: n %d lines %d", n, unknown_lines);
+    n = gui_utf8_to_latin1((const UBYTE *)"\xD0\x96", 2, out, sizeof out);                                            /* Cyrillic Zhe */
+    CHECK(n == 1 && out[0] == '?', "non-emoji outside Latin-1 stays '?'");
+    gui_set_log(0);
     n = gui_latin1_to_utf8((const UBYTE *)"Gr\xFC\xDF" "e \xC4\xD6\xDC", 9, u, sizeof u);
     CHECK(n == 14 && strcmp(u, "Gr\xC3\xBC\xC3\x9F" "e \xC3\x84\xC3\x96\xC3\x9C") == 0, "latin1->utf8 n %d '%s'", n, u);
     n = gui_latin1_to_utf8((const UBYTE *)"\xE4\xE4\xE4", 3, u, 5);                        /* cap: 2 umlauts fit */
@@ -354,6 +385,36 @@ int main(int argc, char **argv)
     for (i = 0; i < 40; i++) key(SCR_KEY_RAW | SCR_KEY_UP);
     gui_redraw_dirty();
     CHECK(row_has(0, 238, 20, "weitere"), "list footer shows 'weitere': '%s'", row_text(0, 238, 20));
+
+    /* ---- emoji glyphs in bubbles: pixels, wrap, preview, OS path ---- */
+    {
+        int y = CONV_Y(CONV_LAST), yl;
+        gui_select_chat(a);
+        gui_add_message(a, 0, base + 9200, "Super \xF0\x9F\x98\x80 \xE2\x9D\xA4\xEF\xB8\x8F \xF0\x9F\x91\x8D", -1, GUI_ST_READ);   /* grinning face, heart, thumbs up */
+        gui_redraw_dirty();
+        shot("emoji");
+        CHECK(row_has(22, y, 58, "Super"), "emoji row text: '%s'", row_text(22, y, 58));
+        /* the header: logo glyph (blue disk, white bolt) in cells 1-2, the title from cell 4 */
+        CHECK(block_pen_count(1, 2, 11) > 60 && block_pen_count(1, 2, 2) >= 12 && row_has(4, 2, 7, "Tachyon") && !row_has(0, 2, 3, "T"), "header logo before the title (%d blue, %d white): '%s'", block_pen_count(1, 2, 11), block_pen_count(1, 2, 2), row_text(0, 2, 12));
+        /* incoming bubble: tail cell 22, pad cell 23, text from 24; "Super " = 6 -> emoji at 30, 33, 36 */
+        CHECK(block_pen_count(30, y, 10) > 40 && block_pen_count(30, y, 0) >= 4, "grinning face: yellow disk with black features (%d yellow, %d black)", block_pen_count(30, y, 10), block_pen_count(30, y, 0));
+        CHECK(block_pen_count(33, y, 9) > 30, "heart: red pixels (%d)", block_pen_count(33, y, 9));
+        CHECK(block_pen_count(36, y, 10) > 30 && block_pen_count(36, y, 14) > 10, "thumbs up: yellow on the bubble pen (%d, %d)", block_pen_count(36, y, 10), block_pen_count(36, y, 14));
+        /* a pair that would straddle the wrap column moves to the next line as a whole */
+        gui_add_message(a, 0, base + 9210, "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\xF0\x9F\x98\x80 ende", -1, GUI_ST_READ);   /* 43 x + emoji */
+        gui_redraw_dirty();
+        yl = CONV_Y(CONV_LAST - 1);
+        CHECK(row_has(22, yl, 58, "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx") && !row_has(22, yl, 58, "ende"), "43 x on the first line: '%s'", row_text(22, yl, 58));
+        CHECK(block_pen_count(24, y, 10) > 40 && row_has(22, y, 58, "ende"), "the emoji opens the second line (%d yellow): '%s'", block_pen_count(24, y, 10), row_text(22, y, 58));
+        /* the list preview never ends on half an emoji: 14 letters + emoji -> 14 letters */
+        gui_add_message(a, 0, base + 9220, "abcdefghijklmn\xF0\x9F\x98\x80", -1, GUI_ST_READ);
+        gui_redraw_dirty();
+        CHECK(row_has(0, LIST_Y(0, 1), 20, "abcdefghijklmn") && !row_has(0, LIST_Y(0, 1), 20, "?"), "preview cut before the emoji: '%s'", row_text(0, LIST_Y(0, 1), 20));
+        /* OS text path: the two ASCII characters of the map */
+        gui_set_text_mode(GUI_TEXT_OS); gui_redraw_dirty();
+        CHECK(row_has(22, y, 58, "abcdefghijklmn:D"), "OS path shows the ASCII stand-in: '%s'", row_text(22, y, 58));
+        gui_set_text_mode(GUI_TEXT_FAST); gui_redraw_dirty();
+    }
 
     /* ---- help: the "Alle Chats l\xF6schen" button (L or a click), the J/N question, GUI_ACT_WIPE_HISTORY, gui_clear_all ---- */
     {

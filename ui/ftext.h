@@ -26,6 +26,9 @@ int  ftext_ready(void);
 
 /* n cells of text at column col, pixel row y (8 rows), fg over bg (JAM2) */
 void ftext_text(int col, int y, int fg, int bg, const UBYTE *s, int n, int style);
+/* one half (left or right cell) of a 16x8 emoji glyph at column col, pixel row y: g = 8 rows of 5 words (mask,
+ * plane 0..3; bit 15 = left pixel), the pixels outside the mask get the pen bg; 8 rows x depth bytes by the CPU */
+void ftext_emoji(int col, int y, const UWORD *g, int right, int bg);
 /* the pixels of one cell row selected by mask (bit 7 = left pixel) set to pen; the others keep their colour */
 void ftext_plot(int col, int y, UBYTE mask, int pen);
 /* ncols cells wide, h pixel rows tall, filled with pen */

@@ -25,6 +25,7 @@
 #include "screen.h"
 #include "font8.h"
 #include "ftext.h"
+#include "emoji16.h"              /* generated: 16x8 emoji glyphs + code point map (tools/emoji16_gen.py) */
 
 /* ---- geometry ----------------------------------------------------------------------------------------- */
 #define COLS        80
@@ -208,24 +209,61 @@ static void civil(ULONG days, ULONG *y, ULONG *m, ULONG *d)
 }
 
 /* ---- UTF-8 <-> Latin-1 -------------------------------------------------------------------------------------- */
-static const struct { ULONG cp; const char *tag; } emoji_tags[] = {
-    { 0x1F600, ":)" }, { 0x1F603, ":)" }, { 0x1F604, ":)" }, { 0x1F601, ":)" }, { 0x1F606, "xD" }, { 0x1F642, ":)" },
-    { 0x1F60A, ":)" }, { 0x1F602, "xD" }, { 0x1F923, "xD" }, { 0x1F609, ";)" }, { 0x1F60D, ":)" }, { 0x1F618, ":*" },
-    { 0x1F61B, ":P" }, { 0x1F61C, ";P" }, { 0x1F61D, ":P" }, { 0x1F622, ":(" }, { 0x1F62D, ":'(" }, { 0x1F610, ":|" },
-    { 0x1F62E, ":O" }, { 0x1F914, ":?" }, { 0x1F615, ":/" }, { 0x1F621, ">:(" }, { 0x1F644, ":/" }, { 0x1F605, "^^'" },
-    { 0x1F44D, "+1" }, { 0x1F44E, "-1" }, { 0x1F44B, "o/" }, { 0x1F64F, "_/\\_" }, { 0x1F389, "*party*" },
-    { 0x2764,  "<3" }, { 0x1F49A, "<3" }, { 0x1F499, "<3" }, { 0x1F49C, "<3" }, { 0x1F495, "<3" }, { 0x1F525, "*fire*" },
-    { 0x1F60E, "B)" }, { 0x1F607, "O:)" }, { 0x1F608, ">:)" }, { 0x1F634, "-_-" }, { 0x1F62A, "-_-" }, { 0x1F917, "(hug)" },
-    { 0x2705,  "[x]" }, { 0x274C, "[X]" }, { 0x2B50, "*" }, { 0x1F4AA, "(strong)" }, { 0x1F44C, "OK" }, { 0x1F91D, "(shake)" },
-    { 0x1F37B, "(beer)" }, { 0x2615,  "(coffee)" }, { 0x1F382, "(cake)" }, { 0x1F680, "(rocket)" }, { 0x1F3B5, "(music)" },
-    { 0, 0 }
-};
+/* Emoji are two cells wide (16x8 glyphs from ui/emoji16.h) and travel through the Latin-1 text as a two-byte code
+ * in the C1 range, which real text never contains: 0x90 | (index >> 4), 0x80 | (index & 15). cells_put turns the
+ * pair into two emoji cells (ST_EMOJI, ST_EMOJI_R); wrap_text and set_preview never split it. */
+#define EMOJI_LEAD(b)  ((b) >= 0x90 && (b) <= 0x9F)
+#define EMOJI_TRAIL(b) ((b) >= 0x80 && (b) <= 0x8F)
+#define EMOJI_IDX(b0, b1) ((((b0) & 0x0F) << 4) | ((b1) & 0x0F))
+#define ST_EMOJI    0x40            /* cell style: cell_ch is an emoji index, left half */
+#define ST_EMOJI_R  0x80            /* with ST_EMOJI: the right half */
 
-static int cp_emit(ULONG cp, UBYTE *out, int cap, int n)
+static void (*log_hook)(const char *line);
+static ULONG unknown_cps[24]; static int unknown_n;
+
+static void log_unknown_emoji(ULONG cp)
+{
+    static const char hexd[] = "0123456789ABCDEF";
+    char line[40]; int i, k = 0, sh;
+    for (i = 0; i < unknown_n; i++) if (unknown_cps[i] == cp) return;
+    if (unknown_n < 24) unknown_cps[unknown_n++] = cp;
+    if (!log_hook) return;
+    { const char *t = "emoji: unknown U+"; while (*t) line[k++] = *t++; }
+    for (sh = 20; sh >= 0; sh -= 4) { int d = (int)((cp >> sh) & 15); if (d || k > 17 || sh <= 12) line[k++] = hexd[d]; }
+    line[k] = 0;
+    log_hook(line);
+}
+
+static int emoji_lookup(ULONG cp)                /* glyph index or -1 (binary search in the generated map) */
+{
+    int lo = 0, hi = EMOJI16_MAP_COUNT - 1;
+    while (lo <= hi) {
+        int mid = (int)(((ULONG)lo + (ULONG)hi) >> 1);
+        if (emoji16_map[mid].cp == cp) return emoji16_map[mid].idx;
+        if (emoji16_map[mid].cp < cp) lo = mid + 1; else hi = mid - 1;
+    }
+    return -1;
+}
+
+static int is_emoji_range(ULONG cp)
+{
+    return (cp >= 0x1F000 && cp <= 0x1FAFF) || (cp >= 0x2600 && cp <= 0x27BF) || (cp >= 0x2B00 && cp <= 0x2BFF) || cp == 0x203C || cp == 0x2049;
+}
+
+static int emit_emoji(int idx, UBYTE *out, int cap, int n)
+{
+    if (n + 2 > cap) return n;
+    out[n++] = (UBYTE)(0x90 | ((idx >> 4) & 15)); out[n++] = (UBYTE)(0x80 | (idx & 15));
+    return n;
+}
+
+struct conv_state { int zwj_skip, ri_pending; };   /* ZWJ: drop what follows; regional indicators come in pairs */
+
+static int cp_emit(ULONG cp, UBYTE *out, int cap, int n, struct conv_state *cs)
 {
     const char *tag = 0;
-    int i;
-    if (cp < 0x80 || (cp >= 0xA0 && cp < 0x100)) { if (n < cap) out[n++] = (UBYTE)cp; return n; }
+    int idx;
+    if (cp < 0x80 || (cp >= 0xA0 && cp < 0x100)) { cs->zwj_skip = 0; if (n < cap) out[n++] = (UBYTE)cp; return n; }
     if (cp < 0xA0) { if (n < cap) out[n++] = '?'; return n; }
     switch (cp) {
     case 0x2018: case 0x2019: case 0x201A: case 0x2032: tag = "'"; break;
@@ -237,27 +275,36 @@ static int cp_emit(ULONG cp, UBYTE *out, int cap, int n)
     case 0x2122: tag = "TM"; break;
     case 0x2192: tag = "->"; break;
     case 0x2190: tag = "<-"; break;
-    case 0x200B: case 0x200C: case 0x200D: case 0x2060: case 0xFE0E: case 0xFE0F: case 0xFEFF: return n;   /* joiners, selectors */
+    case 0x200D: cs->zwj_skip = 1; return n;                                   /* ZWJ: the sequence shows its first emoji */
+    case 0x200B: case 0x200C: case 0x2060: case 0xFE0E: case 0xFE0F: case 0xFEFF: case 0x20E3: return n;   /* selectors, keycap */
     default: break;
     }
-    if (!tag && cp >= 0x1F3FB && cp <= 0x1F3FF) return n;        /* skin tone modifiers */
-    if (!tag && cp >= 0x1F1E6 && cp <= 0x1F1FF) { if (n < cap) out[n++] = (UBYTE)('A' + (cp - 0x1F1E6)); return n; }  /* flag letters */
-    if (!tag) for (i = 0; emoji_tags[i].tag; i++) if (emoji_tags[i].cp == cp) { tag = emoji_tags[i].tag; break; }
-    if (!tag) tag = "?";
-    while (*tag && n < cap) out[n++] = (UBYTE)*tag++;
+    if (tag) { cs->zwj_skip = 0; while (*tag && n < cap) out[n++] = (UBYTE)*tag++; return n; }
+    if (cp >= 0x1F3FB && cp <= 0x1F3FF) return n;                                /* skin tones */
+    if (cp >= 0x1F1E6 && cp <= 0x1F1FF) {                                        /* flags: one glyph per pair */
+        if (cs->ri_pending) { cs->ri_pending = 0; return n; }
+        cs->ri_pending = 1; return emit_emoji(1, out, cap, n);
+    }
+    cs->ri_pending = 0;
+    if (cs->zwj_skip) { cs->zwj_skip = 0; return n; }                            /* the emoji after a ZWJ */
+    idx = emoji_lookup(cp);
+    if (idx >= 0) return emit_emoji(idx, out, cap, n);
+    if (is_emoji_range(cp)) { log_unknown_emoji(cp); return emit_emoji(0, out, cap, n); }
+    if (n < cap) out[n++] = '?';
     return n;
 }
 
 int gui_utf8_to_latin1(const UBYTE *s, int len, UBYTE *out, int cap)
 {
     int i = 0, n = 0;
+    struct conv_state cs; cs.zwj_skip = 0; cs.ri_pending = 0;
     while (i < len) {
         UBYTE c = s[i];
         ULONG cp; int need;
         if (c < 0x80) {                                  /* ASCII run: the common case, a pointer loop (vbcc keeps indices in memory) */
             const UBYTE *p = s + i, *e = s + len; UBYTE *o = out + n, *oe = out + cap;
             while (p < e && o < oe && *p < 0x80) *o++ = *p++;
-            i = (int)(p - s); n = (int)(o - out);
+            i = (int)(p - s); n = (int)(o - out); cs.zwj_skip = 0; cs.ri_pending = 0;
             if (n >= cap) break;
             continue;
         }
@@ -271,7 +318,7 @@ int gui_utf8_to_latin1(const UBYTE *s, int len, UBYTE *out, int cap)
             if ((s[i] & 0xC0) != 0x80) { cp = '?'; break; }
             cp = (cp << 6) | (s[i] & 0x3F); i++;
         }
-        n = cp_emit(cp, out, cap, n);
+        n = cp_emit(cp, out, cap, n, &cs);
     }
     return n;
 }
@@ -402,14 +449,15 @@ static void paint_run(int c0, int n, int y, int pad)
     while (i < n) {
         int j = i + 1, fg = cell_fg[c0 + i], bg = cell_bg[c0 + i], st = cell_st[c0 + i], blank;
         while (j < n && cell_fg[c0 + j] == fg && cell_bg[c0 + j] == bg && cell_st[c0 + j] == st) j++;
-        blank = fg == bg;
-        if (!blank) { int k; blank = 1; for (k = i; k < j; k++) if (cell_ch[c0 + k] != ' ') { blank = 0; break; } }
+        blank = fg == bg && !(st & ST_EMOJI);
+        if (!blank && !(st & ST_EMOJI)) { int k; blank = 1; for (k = i; k < j; k++) if (cell_ch[c0 + k] != ' ') { blank = 0; break; } }
         if (blank) d_fill(c0 + i, y, j - i, 8 + 2 * pad, bg);
         else {
-            if (text_mode == GUI_TEXT_FAST) { cpu_sync(); ftext_text(c0 + i, y + pad, fg, bg, cell_ch + c0 + i, j - i, st); }
+            if (text_mode == GUI_TEXT_FAST && (st & ST_EMOJI)) { int k; cpu_sync(); for (k = i; k < j; k++) ftext_emoji(c0 + k, y + pad, &emoji16_glyph[cell_ch[c0 + k] < EMOJI16_COUNT ? cell_ch[c0 + k] : 0][0][0], (st & ST_EMOJI_R) != 0, bg); }
+            else if (text_mode == GUI_TEXT_FAST) { cpu_sync(); ftext_text(c0 + i, y + pad, fg, bg, cell_ch + c0 + i, j - i, st); }
             else {
                 char tmp[COLS + 1]; int k;
-                for (k = i; k < j; k++) tmp[k - i] = (char)sym_ascii(cell_ch[c0 + k]);
+                for (k = i; k < j; k++) tmp[k - i] = (st & ST_EMOJI) ? emoji16_ascii[cell_ch[c0 + k] < EMOJI16_COUNT ? cell_ch[c0 + k] : 0][(st & ST_EMOJI_R) ? 1 : 0] : (char)sym_ascii(cell_ch[c0 + k]);
                 tmp[j - i] = 0;
                 scr_text_bg((c0 + i) * 8, y + pad, fg, bg, tmp); if (st & FTEXT_BOLD) scr_text((c0 + i) * 8 + 1, y + pad, fg, tmp);
                 for (k = i; k < j; k++) if (cell_ch[c0 + k] >= F8_CNR_TL && cell_ch[c0 + k] <= F8_CNR_R2)   /* square corners on the OS path */
@@ -419,8 +467,8 @@ static void paint_run(int c0, int n, int y, int pad)
             if (pad) {                                   /* the air lines in the cell background, then the corner/tail details */
                 int k;
                 d_fill(c0 + i, y, j - i, pad, bg); d_fill(c0 + i, y + pad + 8, j - i, pad, bg);
-                if (text_mode == GUI_TEXT_FAST) { cpu_sync(); for (k = i; k < j; k++) if (cell_ch[c0 + k] >= F8_CNR_TL && cell_ch[c0 + k] <= F8_LTAIL_RT) paint_special(c0 + k, y, cell_ch[c0 + k], fg); }
-            } else if (bub_aa && text_mode == GUI_TEXT_FAST) {
+                if (text_mode == GUI_TEXT_FAST && !(st & ST_EMOJI)) { cpu_sync(); for (k = i; k < j; k++) if (cell_ch[c0 + k] >= F8_CNR_TL && cell_ch[c0 + k] <= F8_LTAIL_RT) paint_special(c0 + k, y, cell_ch[c0 + k], fg); }
+            } else if (bub_aa && text_mode == GUI_TEXT_FAST && !(st & ST_EMOJI)) {
                 int k;
                 for (k = i; k < j; k++) if (cell_ch[c0 + k] >= F8_CNR_TL && cell_ch[c0 + k] <= F8_LTAIL_RT) paint_special(c0 + k, y, cell_ch[c0 + k], fg);
             }
@@ -463,8 +511,18 @@ static void cells_clear(int c0, int n, int bg)
 static int cells_put(int c, const UBYTE *s, int n, int fg, int bg, int st, int limit)   /* returns next column */
 {
     int i;
-    for (i = 0; i < n && c + i < limit; i++) { cell_ch[c + i] = s[i]; cell_fg[c + i] = (UBYTE)fg; cell_bg[c + i] = (UBYTE)bg; cell_st[c + i] = (UBYTE)st; }
-    return c + (i < n ? i : n);
+    for (i = 0; i < n && c < limit; i++, c++) {
+        if (EMOJI_LEAD(s[i]) && i + 1 < n && EMOJI_TRAIL(s[i + 1])) {       /* emoji: two cells or nothing */
+            UBYTE idx = (UBYTE)EMOJI_IDX(s[i], s[i + 1]);
+            if (c + 1 >= limit) break;
+            cell_ch[c] = idx; cell_fg[c] = (UBYTE)fg; cell_bg[c] = (UBYTE)bg; cell_st[c] = (UBYTE)(st | ST_EMOJI);
+            c++; i++;
+            cell_ch[c] = idx; cell_fg[c] = (UBYTE)fg; cell_bg[c] = (UBYTE)bg; cell_st[c] = (UBYTE)(st | ST_EMOJI | ST_EMOJI_R);
+            continue;
+        }
+        cell_ch[c] = s[i]; cell_fg[c] = (UBYTE)fg; cell_bg[c] = (UBYTE)bg; cell_st[c] = (UBYTE)st;
+    }
+    return c;
 }
 static int cells_puts(int c, const char *s, int fg, int bg, int st, int limit) { return cells_put(c, (const UBYTE *)s, slen(s), fg, bg, st, limit); }
 static void cells_put1(int c, UBYTE ch, int fg, int bg) { cell_ch[c] = ch; cell_fg[c] = (UBYTE)fg; cell_bg[c] = (UBYTE)bg; cell_st[c] = 0; }
@@ -593,6 +651,7 @@ static void set_preview(struct gui_chat *c, struct gui_msg *m, const UBYTE *utf8
     UBYTE tmp[64]; int n, i;
     n = gui_utf8_to_latin1(utf8, len > 48 ? 48 : len, tmp, sizeof tmp);
     for (i = 0; i < n && i < 15; i++) { if (tmp[i] == '\n' || tmp[i] == '\r') break; c->prev[i] = tmp[i] < 32 ? ' ' : tmp[i]; }
+    if (i > 0 && EMOJI_LEAD(c->prev[i - 1])) i--;                               /* never end on half an emoji */
     c->prev_len = (UBYTE)i; c->prev_from_me = (UBYTE)(m->flags & MF_FROM_ME); c->prev_status = (UBYTE)MF_STATUS(m->flags);
     c->prev_id = m->id; c->last_hh = m->hh; c->last_mm = m->mm;
 }
@@ -690,6 +749,7 @@ static int wrap_text(const UBYTE *t, int n, int width, UWORD *start, UWORD *len,
         if (i >= n) { start[nl] = (UWORD)pos; len[nl] = (UWORD)(end - pos); nl++; break; }
         if (t[i] == ' ') { start[nl] = (UWORD)pos; len[nl] = (UWORD)(i - pos); nl++; pos = i + 1; continue; }
         if (last_space > pos) { start[nl] = (UWORD)pos; len[nl] = (UWORD)(last_space - pos); nl++; pos = last_space + 1; continue; }
+        if (end > pos + 1 && EMOJI_LEAD(t[end - 1]) && end < n && EMOJI_TRAIL(t[end])) end--;   /* keep an emoji pair together */
         start[nl] = (UWORD)pos; len[nl] = (UWORD)(end - pos); nl++; pos = end;        /* hard break */
     }
     return nl;
@@ -936,7 +996,9 @@ static void draw_header(void)
 {
     int c, pen; const char *w = conn_word(conn_state, &pen); int wl = slen(w);
     cells_clear(0, COLS, P_PANEL);
-    cells_puts(1, "Tachyon", P_GREEN, P_PANEL, FTEXT_BOLD, COLS);
+    {   int li = emoji_lookup(0xE000);                     /* the logo glyph (ui/emoji_map.txt U+E000), one cell gap, then the title */
+        if (li >= 0) { UBYTE code[2]; code[0] = (UBYTE)(0x90 | (li >> 4)); code[1] = (UBYTE)(0x80 | (li & 15)); cells_put(1, code, 2, P_GREEN, P_PANEL, 0, COLS); cells_puts(4, "Tachyon", P_GREEN, P_PANEL, FTEXT_BOLD, COLS); }
+        else cells_puts(1, "Tachyon", P_GREEN, P_PANEL, FTEXT_BOLD, COLS); }
     if (cur_chat >= 0) {
         struct gui_chat *ch = &chats[cur_chat];
         UBYTE t[16]; int n;
@@ -1367,6 +1429,8 @@ int gui_take_outgoing(char *utf8, int cap)
 int gui_input_length(void) { return input_len; }
 int gui_focus(void) { return focus; }
 int gui_help_visible(void) { return help_open; }
+void gui_set_log(void (*fn)(const char *line)) { log_hook = fn; }
+int gui_emoji_index(ULONG cp) { return emoji_lookup(cp); }
 
 void gui_clear_all(void)
 {

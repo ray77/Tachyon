@@ -1,0 +1,212 @@
+# Tachyon - which 16x8 glyph a Unicode emoji shows. One line per code point:
+#   U+XXXX   glyph   ascii   name
+# glyph: a number = that face on the KabGames sheet (ui/emoji_pens.txt, row r, column c = 16 r + c + 1),
+#        @name = a hand-drawn shape from ui/emoji_shapes.txt.
+# ascii: two characters for the OS text path (graphics.library Text()), which cannot draw the glyphs.
+# Several code points may share one glyph. Lines starting with # are comments. tools/emoji16_gen.py turns this,
+# the pens and the shapes into ui/emoji16.h; a code point missing here shows the @unknown glyph and is logged once
+# per run ("emoji: unknown U+1F9A9"), so the user can tell us which emoji it was and we add a line.
+# Picked by eye on build/emoji/sheet-in.png, 2026-11-28; corrections welcome - change the number, rerun the generator.
+
+# --- smiling faces -----------------------------------------------------------------------------------------------
+U+1F642   1       :)   slightly smiling face
+U+1F643   1       :)   upside-down face (no mirrored glyph)
+U+1FAE1   1       :)   saluting face (stand-in)
+U+1F600   2       :D   grinning face
+U+1F911   2       :D   money-mouth face (stand-in)
+U+1F638   2       :D   grinning cat
+U+263A    8       :)   smiling face (text style)
+U+1F60A   7       :)   smiling face with smiling eyes
+U+1F917   97      :)   smiling face with open hands (hugging, stand-in)
+U+1F601   10      :D   beaming face with smiling eyes
+U+1F603   11      :D   grinning face with big eyes
+U+1F63A   11      :D   grinning cat with big eyes
+U+1F604   12      :D   grinning face with smiling eyes
+U+1F606   55      xD   grinning squinting face
+U+1F602   6       xD   face with tears of joy
+U+1F639   6       xD   cat with tears of joy
+U+1F923   74      xD   rolling on the floor laughing
+U+1F605   78      ^^   grinning face with sweat
+U+1F609   38      ;)   winking face
+U+1F60D   133     <3   smiling face with heart-eyes
+U+1F63B   133     <3   smiling cat with heart-eyes
+U+1F970   134     <3   smiling face with hearts
+U+1F618   36      :*   face blowing a kiss
+U+1F63D   36      :*   kissing cat
+U+1F617   20      :*   kissing face
+U+1F61A   135     :*   kissing face with closed eyes
+U+1F619   135     :*   kissing face with smiling eyes
+U+1F60B   16      :P   face savoring food
+U+1F61B   13      :P   face with tongue
+U+1F61C   14      ;P   winking face with tongue
+U+1F61D   15      xP   squinting face with tongue
+U+1F92A   101     ;P   zany face
+U+1F924   28      :P   drooling face
+U+1F60F   51      :]   smirking face
+U+1F63C   51      :]   cat with wry smile
+U+1F60E   17      B)   smiling face with sunglasses
+U+1F576   18      B)   sunglasses
+U+1F913   22      8)   nerd face
+U+1F978   22      8)   disguised face (stand-in)
+U+1F9D0   23      8)   face with monocle
+U+1F607   64      O:   smiling face with halo
+U+1F973   39      *)   partying face
+U+1F920   39      *)   cowboy hat face (stand-in)
+U+1F921   39      *)   clown face (stand-in)
+U+1F60C   21      -)   relieved face
+U+1F634   21      zz   sleeping face
+U+1F62A   21      -)   sleepy face
+U+1F614   94      -(   pensive face
+
+# --- neutral, thinking, unamused ----------------------------------------------------------------------------------
+U+1F610   4       :|   neutral face
+U+1F611   52      :|   expressionless face
+U+1F636   168     :|   face without mouth
+U+1FAE5   168     :|   dotted line face (stand-in)
+U+1F47B   168     oo   ghost (stand-in)
+U+1F916   168     []   robot (stand-in)
+U+1F914   35      :?   thinking face
+U+1F644   121     :/   face with rolling eyes
+U+1F612   44      :/   unamused face
+U+1F63E   44      :/   pouting cat
+U+1F615   3       :/   confused face
+U+1F641   3       :(   slightly frowning face
+U+1FAE4   3       :/   face with diagonal mouth
+U+2639    82      :(   frowning face
+U+1F62C   19      :E   grimacing face
+U+1F910   65      :x   zipper-mouth face
+U+1F92B   65      :x   shushing face (stand-in)
+U+1F925   59      :o   lying face (stand-in)
+U+1F62E   59      :o   face with open mouth
+U+1F62F   71      :o   hushed face
+U+1F632   60      :O   astonished face
+U+1F971   60      :O   yawning face (stand-in)
+U+1F626   129     :o   frowning face with open mouth
+U+1F627   129     :o   anguished face
+U+1F633   48      :$   flushed face
+U+1F92D   48      :$   face with hand over mouth (stand-in)
+U+1FAE2   48      :$   face with open eyes and hand over mouth (stand-in)
+U+1FAE3   48      :$   face with peeking eye (stand-in)
+U+1F648   48      :$   see-no-evil monkey (stand-in)
+U+1F649   48      :$   hear-no-evil monkey (stand-in)
+U+1F64A   48      :$   speak-no-evil monkey (stand-in)
+U+1F974   116     :s   woozy face
+U+1FAE0   116     :s   melting face (stand-in)
+U+1F635   118     xx   face with crossed-out eyes
+U+1F92F   111     :O   exploding head
+U+1F97A   212     :(   pleading face
+U+1F979   62      :'   face holding back tears
+
+# --- sad, crying, scared -------------------------------------------------------------------------------------------
+U+1F61E   33      :(   disappointed face
+U+1F629   33      :(   weary face
+U+1F61F   70      :(   worried face
+U+1F622   69      :'(  crying face
+U+1F63F   69      :'(  crying cat
+U+1F62D   137     ;(   loudly crying face
+U+1F972   62      :'   smiling face with tear
+U+1F625   73      :'   sad but relieved face
+U+1F630   72      :'   anxious face with sweat
+U+1F613   125     :'   downcast face with sweat
+U+1F623   32      ><   persevering face
+U+1F616   108     ><   confounded face
+U+1F62B   34      :O   tired face
+U+1F631   34      :O   face screaming in fear
+U+1F640   34      :O   weary cat
+U+1F628   171     :O   fearful face
+U+1F976   169     :(   cold face
+U+1F975   114     :(   hot face
+
+# --- angry, sick -------------------------------------------------------------------------------------------------
+U+1F620   110     >(   angry face
+U+1F63E   110     >(   pouting cat (angry)
+U+1F624   180     >(   face with steam from nose
+U+1F621   201     >(   enraged face
+U+1F92C   204     #(   face with symbols on mouth
+U+1F608   165     >)   smiling face with horns
+U+1F47F   188     >(   angry face with horns
+U+1F479   188     >(   ogre (stand-in)
+U+1F47A   188     >(   goblin (stand-in)
+U+1F637   42      :#   face with medical mask
+U+1F912   42      :#   face with thermometer (stand-in)
+U+1F915   41      :#   face with head-bandage
+U+1F922   190     :&   nauseated face
+U+1F47D   190     :&   alien (stand-in)
+U+1F92E   191     :&   face vomiting
+U+1F927   125     :&   sneezing face (stand-in)
+U+1F480   19      xx   skull (stand-in)
+U+2620    19      xx   skull and crossbones (stand-in)
+
+# --- hearts ------------------------------------------------------------------------------------------------------
+U+2764    @heart          <3   red heart
+U+2665    @heart          <3   heart suit
+U+1F495   @heart          <3   two hearts
+U+1F496   @heart          <3   sparkling heart
+U+1F497   @heart          <3   growing heart
+U+1F498   @heart          <3   heart with arrow
+U+1F49E   @heart          <3   revolving hearts
+U+1F49D   @heart          <3   heart with ribbon
+U+1F493   @heart          <3   beating heart
+U+1F9E1   @heart          <3   orange heart (stand-in: red)
+U+1F49C   @heart          <3   purple heart (stand-in: red)
+U+1F90E   @heart          <3   brown heart (stand-in: red)
+U+1F49A   @heart_green    <3   green heart
+U+1F499   @heart_blue     <3   blue heart
+U+1FA75   @heart_blue     <3   light blue heart
+U+1F49B   @heart_yellow   <3   yellow heart
+U+1F90D   @heart_white    <3   white heart
+U+1F5A4   @heart_white    <3   black heart (stand-in: white)
+U+1F494   @heart_broken   </   broken heart
+U+1F48B   @heart          :*   kiss mark (stand-in)
+
+# --- hands -------------------------------------------------------------------------------------------------------
+U+1F44D   @thumbs_up      +1   thumbs up
+U+1F44E   @thumbs_down    -1   thumbs down
+U+1F44B   @wave           o/   waving hand
+U+1F590   @wave           o/   hand with fingers splayed
+U+270B    @wave           o/   raised hand
+U+1F91A   @wave           o/   raised back of hand
+U+1F44C   @ok_hand        OK   OK hand
+U+1F64F   @pray           _/   folded hands
+U+1F91D   @pray           _/   handshake (stand-in)
+U+1F4AA   @muscle         +!   flexed biceps
+U+1F44F   @clap           ))   clapping hands
+U+1F64C   @clap           \o   raising hands
+U+270C    @wave           V    victory hand (stand-in)
+U+1F91E   @wave           o/   crossed fingers (stand-in)
+
+# --- things ------------------------------------------------------------------------------------------------------
+U+1F389   @party          *!   party popper
+U+1F38A   @party          *!   confetti ball
+U+1F525   @flame          **   fire
+U+1F37B   @beer           ]]   clinking beer mugs
+U+1F37A   @beer           ]    beer mug
+U+2615    @coffee         c~   hot beverage
+U+1F375   @coffee         c~   teacup without handle
+U+1F382   @cake           ^^   birthday cake
+U+1F370   @cake           ^^   shortcake
+U+1F9C1   @cake           ^^   cupcake
+U+1F680   @rocket         ^|   rocket
+U+1F3B5   @music          ~d   musical note
+U+1F3B6   @music          ~d   musical notes
+U+1F3B6   @music          ~d   musical notes
+U+2705    @check          [x]  check mark button
+U+2714    @check          [x]  check mark
+U+2713    @check          [x]  check mark (text)
+U+274C    @cross          [X]  cross mark
+U+274E    @cross          [X]  cross mark button
+U+2716    @cross          [X]  multiplication x
+U+2B50    @star           *    star
+U+1F31F   @star           *    glowing star
+U+2728    @sparkles       **   sparkles
+U+2600    @sun            (*)  sun
+U+1F31E   @sun            (*)  sun with face
+U+1F355   @pizza          pz   pizza
+U+1F440   @eyes           oo   eyes
+U+1F4AF   @hundred        100  hundred points
+U+1F3F3   @flag           |>   white flag (stand-in for every flag)
+U+1F3F4   @flag           |>   black flag
+U+1F6A9   @flag           |>   triangular flag
+
+# --- the client's own glyphs (private use) --------------------------------------------------------------------------
+U+E000    @logo           T    Tachyon logo: blue disk with a white bolt, left of the title in the header

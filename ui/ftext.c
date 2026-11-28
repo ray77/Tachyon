@@ -108,6 +108,20 @@ void ftext_text(int col, int y, int fg, int bg, const UBYTE *s, int n, int style
     }
 }
 
+void ftext_emoji(int col, int y, const UWORD *g, int right, int bg)
+{
+    int p, r;
+    if (col < 0 || col >= FTEXT_COLS || y < 0 || y + 8 > FTEXT_ROWS) return;
+    for (p = 0; p < ft_depth; p++) {
+        UBYTE *d = ft_planes[p] + (ULONG)y * ft_bpr + (ULONG)col, bgfill = (UBYTE)(((bg >> p) & 1) ? 0xFF : 0x00);
+        const UWORD *w = g;
+        for (r = 0; r < 8; r++, w += 5, d += ft_bpr) {
+            UBYTE m = (UBYTE)(right ? w[0] : w[0] >> 8), v = (UBYTE)(right ? w[1 + p] : w[1 + p] >> 8);
+            *d = (UBYTE)((v & m) | (bgfill & (UBYTE)~m));
+        }
+    }
+}
+
 void ftext_plot(int col, int y, UBYTE mask, int pen)
 {
     int p; ULONG o;

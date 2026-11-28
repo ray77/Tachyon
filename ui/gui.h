@@ -110,5 +110,11 @@ void  gui_set_incoming_look(UWORD rgb, int aa_pen);
 /* ---- text helpers (also used by the test) ---------------------------------------------------------- */
 int   gui_utf8_to_latin1(const UBYTE *s, int n, UBYTE *out, int cap);   /* returns the Latin-1 length */
 int   gui_latin1_to_utf8(const UBYTE *s, int n, char *out, int cap);    /* returns the UTF-8 length (NUL appended) */
+/* Emoji: a code point with a line in ui/emoji_map.txt becomes a 16x8 glyph two cells wide (ui/emoji16.h); the
+ * Latin-1 text carries it as two bytes 0x9X 0x8X. Variation selectors, skin tones and keycaps are dropped, a ZWJ
+ * sequence shows its first emoji, a flag pair shows the flag glyph, an unknown emoji the placeholder glyph. */
+int   gui_emoji_index(ULONG cp);                             /* glyph index or -1 */
+/* a line sink for one-off diagnostics ("emoji: unknown U+1F9A9", once per code point and run); NULL = silent */
+void  gui_set_log(void (*fn)(const char *line));
 
 #endif
