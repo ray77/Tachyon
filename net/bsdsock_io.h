@@ -22,6 +22,7 @@ typedef struct {
     const char *fail;           /* name of the last failed call ("connect", "recv", ...) */
     ULONG wake_mask;            /* task signals that end a bsdsock_recv wait early (the GUI window's port); 0 = none */
     ULONG woken;                /* the signals that ended the last wait (0 after a timeout or data) */
+    int   no_write_select;      /* 1 once WaitSelect refused a write set: bsdsock_send sends without the readiness wait */
 } bsdsock_io;
 
 int   bsdsock_open(bsdsock_io *io);                 /* 1 = library open (TheWire13 opens only while the stack runs) */

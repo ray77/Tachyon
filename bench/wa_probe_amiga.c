@@ -761,7 +761,7 @@ static void qr_hide(void *ctx, const char *status)
     screen_text_line(SCR_H - 10, SCR_PAL_BG, ""); scr_dots = 0;
 }
 
-static int io_send(void *ctx, const uint8_t *p, uint32_t n) { (void)ctx; return bsdsock_send(&net, p, n); }
+static int io_send(void *ctx, const uint8_t *p, uint32_t n) { (void)ctx; log_flush(); return bsdsock_send(&net, p, n); }   /* the log is on disk before a send can block (live run 28) */
 /* the socket read while the GUI is up: the window's IDCMP signal is in the wait's wake mask, so a keypress ends the
  * WaitSelect at once and is echoed before the wait resumes; the wait is also cut into 200-ms slices (stacks without
  * sigmask support), and a tick runs every 200 ms even while data streams in (live runs 6-7b: during the 60-s receive of

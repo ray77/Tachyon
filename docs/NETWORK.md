@@ -85,7 +85,7 @@ Tastaturbelegung: FS-UAE schickt die physischen Tastenpositionen des Mac-Keyboar
 | `bsdsock_stack_ready` | `socket()` + `CloseSocket()` – meldet, ob der Stack-Task antwortet (die Probe wartet so bis 60 s auf den Start von TheWire13) |
 | `bsdsock_resolve` | `gethostbyname`, sonst Dotted-Quad aus der Konfiguration (`SYS:waip.txt`) |
 | `bsdsock_connect` | `socket`, `connect` (blockierend), `TCP_NODELAY` (TLS-Records und WS-Frames gehen als Ganzes) |
-| `bsdsock_send` | Schleife über `send`, bis alles übergeben ist |
+| `bsdsock_send` | vor jedem `send` ein `WaitSelect` auf Schreibbereitschaft (15 s); Timeout → `io->fail = "send timeout"`, der Kern nimmt den Verbindungsverlust-Weg statt einzufrieren (Lauf 28: `send` blockierte endlos, keine Yields, keine GUI); lehnt der Stack Schreibmengen ab, wird einmal gemerkt und ohne Wartezeit gesendet |
 | `bsdsock_recv` | `WaitSelect` mit Timeout, dann ein `recv`: > 0 Bytes, 0 Timeout, −1 geschlossen/Fehler (`io->err`, `io->fail`) |
 
 Kooperativ und einfädig: nichts läuft im Interrupt oder in einem zweiten Task. Der Herzschlag (`heartbeat.c`) feuert aus `CRYPTO_YIELD()` zwischen Feldoperationen und sendet über `tls13_send` + `bsdsock_send`; `tls13_input` wird nur aus `bsdsock_recv`-Ergebnissen gefüttert. Deshalb kann die TLS-Zustandsmaschine nie reentrant laufen.

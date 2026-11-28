@@ -98,11 +98,25 @@ int bsdsock_connect(bsdsock_io *io, ULONG addr_be, UWORD port)
     return 1;
 }
 
+/* send() blocks until the stack has room; a peer that stopped acknowledging (no FIN, no RST) keeps it blocked for ever,
+ * which froze the client in live run 28 (no yields, no GUI). So every send first waits up to BSDSOCK_SEND_WAIT_MS for
+ * write readiness; a timeout becomes "send timeout" and the caller takes the connection-lost path. A stack whose
+ * WaitSelect rejects write sets falls back to the plain send (once, remembered). */
+#define BSDSOCK_SEND_WAIT_MS 15000UL
 int bsdsock_send(bsdsock_io *io, const uint8_t *p, uint32_t n)
 {
     if (io->sock < 0) return 0;
     while (n) {
-        LONG r = __bs_send(io->base, io->sock, p, (LONG)n, 0);
+        LONG r;
+        if (!io->no_write_select) {
+            bs_fd_set wf; struct bs_timeval tv;
+            BS_FD_ZERO(&wf); BS_FD_SET(io->sock, &wf);
+            tv.tv_secs = (LONG)(BSDSOCK_SEND_WAIT_MS / 1000); tv.tv_micro = 0;
+            r = __bs_WaitSelect(io->base, io->sock + 1, 0, &wf, 0, &tv, 0);
+            if (r == 0) { io->fail = "send timeout"; io->err = 0; return 0; }
+            if (r < 0) io->no_write_select = 1;                           /* not supported here: plain sends from now on */
+        }
+        r = __bs_send(io->base, io->sock, p, (LONG)n, 0);
         if (r <= 0) { bs_errno(io, "send"); return 0; }
         p += r; n -= (uint32_t)r;
     }
