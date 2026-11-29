@@ -67,34 +67,34 @@ static void message_text_tests(void)
     static uint8_t inner[256], msg[300], wrap[320]; pb_writer w, m, o;
     /* imageMessage(3) with caption(3) */
     pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 1, (const uint8_t *)"https://mmg.whatsapp.net/x", 26); pb_w_bytes(&w, 3, (const uint8_t *)"Blick vom Balkon", 16);
-    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 3, inner, w.len); mt_check(msg, m.len, 1, "<BILD> Blick vom Balkon", "image+caption");
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 3, inner, w.len); mt_check(msg, m.len, 1, "<IMAGE> Blick vom Balkon", "image+caption");
     /* imageMessage(3) without caption */
     pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 2, (const uint8_t *)"image/jpeg", 10);
-    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 3, inner, w.len); mt_check(msg, m.len, 1, "<BILD>", "image");
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 3, inner, w.len); mt_check(msg, m.len, 1, "<IMAGE>", "image");
     /* videoMessage(9) with caption(3) */
     pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 3, (const uint8_t *)"Clip", 4);
     pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 9, inner, w.len); mt_check(msg, m.len, 1, "<VIDEO> Clip", "video+caption");
     /* audioMessage(8): PTT(6) = 1 -> voice note, else audio */
     pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 2, (const uint8_t *)"audio/ogg; codecs=opus", 22); pb_w_uint(&w, 6, 1);
-    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 8, inner, w.len); mt_check(msg, m.len, 1, "<SPRACHNACHRICHT>", "ptt");
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 8, inner, w.len); mt_check(msg, m.len, 1, "<VOICE MESSAGE>", "ptt");
     pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 2, (const uint8_t *)"audio/mp4", 9);
     pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 8, inner, w.len); mt_check(msg, m.len, 1, "<AUDIO>", "audio");
     /* stickerMessage(26), documentMessage(7) with caption(20) and fileName(8), contactMessage(4) displayName(1), locationMessage(5) name(3), reactionMessage(46) text(2) */
     pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 2, (const uint8_t *)"image/webp", 10);
     pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 26, inner, w.len); mt_check(msg, m.len, 1, "<STICKER>", "sticker");
     pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 8, (const uint8_t *)"rechnung.pdf", 12); pb_w_bytes(&w, 20, (const uint8_t *)"Rechnung November", 17);
-    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 7, inner, w.len); mt_check(msg, m.len, 1, "<DOKUMENT> Rechnung November", "document+caption");
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 7, inner, w.len); mt_check(msg, m.len, 1, "<DOCUMENT> Rechnung November", "document+caption");
     pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 1, (const uint8_t *)"Betty", 5); pb_w_bytes(&w, 16, (const uint8_t *)"BEGIN:VCARD", 11);
-    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 4, inner, w.len); mt_check(msg, m.len, 1, "<KONTAKT> Betty", "contact");
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 4, inner, w.len); mt_check(msg, m.len, 1, "<CONTACT> Betty", "contact");
     pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 3, (const uint8_t *)"Hauptbahnhof", 12);
-    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 5, inner, w.len); mt_check(msg, m.len, 1, "<ORT> Hauptbahnhof", "location");
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 5, inner, w.len); mt_check(msg, m.len, 1, "<LOCATION> Hauptbahnhof", "location");
     pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 2, (const uint8_t *)"\xf0\x9f\x91\x8d", 4);
-    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 46, inner, w.len); mt_check2(msg, m.len, 1, "<REAKTION> ?", "<REAKTION> \xf0\x9f\x91\x8d", "reaction (emoji -> ? in Latin-1, UTF-8 kept for on_text)");
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 46, inner, w.len); mt_check2(msg, m.len, 1, "<REACTION> ?", "<REACTION> \xf0\x9f\x91\x8d", "reaction (emoji -> ? in Latin-1, UTF-8 kept for on_text)");
     /* wrappers: ephemeralMessage(40).message(1) around an image, deviceSentMessage(31).message(2) around a viewOnceMessageV2(55).message(1) around a video */
     pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 3, (const uint8_t *)"vergeht", 7);
     pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 3, inner, w.len);
     pb_w_init(&o, wrap, sizeof wrap); pb_w_bytes(&o, 1, msg, m.len);
-    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 40, wrap, o.len); mt_check(msg, m.len, 1, "<BILD> vergeht", "ephemeral(image)");
+    pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 40, wrap, o.len); mt_check(msg, m.len, 1, "<IMAGE> vergeht", "ephemeral(image)");
     pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 2, (const uint8_t *)"video/mp4", 9);
     pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 9, inner, w.len);                       /* Message{videoMessage} */
     pb_w_init(&o, wrap, sizeof wrap); pb_w_bytes(&o, 1, msg, m.len);                       /* ViewOnceMessageV2{message} */
@@ -110,7 +110,7 @@ static void message_text_tests(void)
         pb_w_init(&w, inner, sizeof inner); pb_w_bytes(&w, 3, (const uint8_t *)"Strand", 6);
         pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 3, inner, w.len);
         pb_w_init(&o, wrap, sizeof wrap); pb_w_bytes(&o, 1, (const uint8_t *)"123450000000099@lid", 19); pb_w_bytes(&o, 2, msg, m.len);
-        pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 31, wrap, o.len); mt_check(msg, m.len, 1, "<BILD> Strand", "deviceSent(image+caption) to a LID");
+        pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 31, wrap, o.len); mt_check(msg, m.len, 1, "<IMAGE> Strand", "deviceSent(image+caption) to a LID");
         dst = wa_probe_sim_message_dest(&k); CHECK(strcmp(dst, "123450000000099") == 0 && k == WA_DEST_LID);
         pb_w_init(&m, msg, sizeof msg); pb_w_bytes(&m, 1, (const uint8_t *)"an die Gruppe", 13);
         pb_w_init(&o, wrap, sizeof wrap); pb_w_bytes(&o, 1, (const uint8_t *)"120363001122334455@g.us", 23); pb_w_bytes(&o, 2, msg, m.len);

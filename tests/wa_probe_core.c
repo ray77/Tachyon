@@ -8,6 +8,7 @@
 #include "certs/wa_rsa_chain.h"
 #include "vectors/wa_client_payload.h"
 #include "wabinary.h"
+#include "../ui/lang.h"           /* the media placeholders in the client's language */
 #include "identity.h"
 #include "clientpayload.h"
 #include "pairing.h"
@@ -1119,9 +1120,10 @@ static uint32_t text_latin1(char *dst, uint32_t cap, const uint8_t *s, uint32_t 
  * extendedTextMessage(6).text(1); wrappers deviceSentMessage(31).message(2), ephemeralMessage(40).message(1),
  * viewOnceMessage(37)/viewOnceMessageV2(55)/viewOnceMessageV2Extension(59).message(1), documentWithCaptionMessage(53)
  * .message(1), editedMessage(58).message(1) are followed (one level). Media are never downloaded; they become a
- * placeholder that travels like text (on_text, store, GUI): imageMessage(3) "<BILD>", videoMessage(9) "<VIDEO>",
- * audioMessage(8) "<SPRACHNACHRICHT>" if PTT(6) else "<AUDIO>", stickerMessage(26) "<STICKER>", documentMessage(7)
- * "<DOKUMENT>", contactMessage(4) "<KONTAKT>", locationMessage(5) "<ORT>", reactionMessage(46) "<REAKTION>"; a caption
+ * placeholder that travels like text (on_text, store, GUI), in the client's language (ui/lang.h; English here):
+ * imageMessage(3) "<IMAGE>", videoMessage(9) "<VIDEO>", audioMessage(8) "<VOICE MESSAGE>" if PTT(6) else "<AUDIO>",
+ * stickerMessage(26) "<STICKER>", documentMessage(7) "<DOCUMENT>", contactMessage(4) "<CONTACT>", locationMessage(5)
+ * "<LOCATION>", reactionMessage(46) "<REACTION>"; a caption
  * (ImageMessage.caption(3), VideoMessage.caption(3), DocumentMessage.caption(20)), a contact's displayName(1), a
  * location's name(3) or a reaction's text(2) follows after a blank. protocolMessage(12) and unknown fields keep the
  * diagnostic line. 1 = text (or placeholder) found. */
@@ -1174,14 +1176,14 @@ static int message_text(const uint8_t *p, uint32_t len, char *out, uint32_t cap,
             while (pb_next(&q, qe, &f2, &w2, &v2, &d2, &l2)) if (f2 == inner && w2 == PB_BYTES && message_text(d2, l2, out, cap, depth + 1)) return 1;
         }
         if (wire == PB_BYTES) {
-            if (f == 3)  return media_placeholder("<BILD>", d, l, 3, out, cap);
-            if (f == 9)  return media_placeholder("<VIDEO>", d, l, 3, out, cap);
-            if (f == 8)  return media_placeholder(audio_is_ptt(d, l) ? "<SPRACHNACHRICHT>" : "<AUDIO>", d, l, 0, out, cap);
-            if (f == 26) return media_placeholder("<STICKER>", d, l, 0, out, cap);
-            if (f == 7)  return media_placeholder("<DOKUMENT>", d, l, 20, out, cap);
-            if (f == 4)  return media_placeholder("<KONTAKT>", d, l, 1, out, cap);
-            if (f == 5)  return media_placeholder("<ORT>", d, l, 3, out, cap);
-            if (f == 46) return media_placeholder("<REAKTION>", d, l, 2, out, cap);
+            if (f == 3)  return media_placeholder(T(L_PH_IMAGE), d, l, 3, out, cap);
+            if (f == 9)  return media_placeholder(T(L_PH_VIDEO), d, l, 3, out, cap);
+            if (f == 8)  return media_placeholder(audio_is_ptt(d, l) ? T(L_PH_VOICE) : T(L_PH_AUDIO), d, l, 0, out, cap);
+            if (f == 26) return media_placeholder(T(L_PH_STICKER), d, l, 0, out, cap);
+            if (f == 7)  return media_placeholder(T(L_PH_DOCUMENT), d, l, 20, out, cap);
+            if (f == 4)  return media_placeholder(T(L_PH_CONTACT), d, l, 1, out, cap);
+            if (f == 5)  return media_placeholder(T(L_PH_LOCATION), d, l, 3, out, cap);
+            if (f == 46) return media_placeholder(T(L_PH_REACTION), d, l, 2, out, cap);
         }
         if (f == 12 && wire == PB_BYTES) {
             const uint8_t *q = d, *qe = d + l; uint32_t f2, w2, v2, l2; const uint8_t *d2; proto_type = 0;

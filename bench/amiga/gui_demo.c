@@ -59,52 +59,52 @@ static void timing(const char *name, ULONG calls, ULONG t0, ULONG t1)
 
 struct line { UBYTE chat, from_me; UWORD dt; const char *text; };
 static const char *chat_jid[] = { "4917612345678@s.whatsapp.net", "4915112345678@s.whatsapp.net", "120363012345678901@g.us", "4916012345678@s.whatsapp.net", "4917012345678@s.whatsapp.net" };
-static const char *chat_name[] = { "Anna M\xC3\xBCller", "J\xC3\xB6rg", "Amiga-Stammtisch", "Papa", "Werkstatt Fr\xC3\xB6" "bel" };
+static const char *chat_name[] = { "Anna M\xC3\xBCller", "J\xC3\xB6rg", "Amiga User Group", "Dad", "Fr\xC3\xB6" "bel Workshop" };
 static const struct line script[] = {
-    { 0, 0, 0,    "Hallo Domy! Hast du den Amiga schon ans Netz bekommen? \xF0\x9F\x98\x80" },
-    { 0, 1, 40,   "Fast. TLS 1.3 l\xC3\xA4uft, der Noise-Handshake auch. Heute Abend kommt die Oberfl\xC3\xA4" "che dran." },
-    { 0, 0, 90,   "Sch\xC3\xB6n! Und das hier liest du jetzt echt auf einem 68000 mit 7 MHz?" },
-    { 0, 1, 95,   "Ja. 640x256, 16 Farben, Topaz 8. Der Textrenderer schreibt direkt in die Bitplanes." },
-    { 0, 0, 100,  "Wie lange dauert der Login?" },
-    { 0, 1, 103,  "47 Sekunden vom Programmstart. Drei X25519-Leitern \xC3\xA0 7,7 s, der Rest ist RSA und Netz." },
-    { 1, 0, 120,  "Kommst du Samstag zum Stammtisch? Bring den A500 mit, die wollen alle WhatsApp auf dem 1084 sehen \xF0\x9F\x98\x8E" },
+    { 0, 0, 0,    "Hi Domy! Did you get the Amiga online yet? \xF0\x9F\x98\x80" },
+    { 0, 1, 40,   "Almost. TLS 1.3 works, the Noise handshake too. Tonight I'll do the user interface." },
+    { 0, 0, 90,   "Nice! And you really read this on a 68000 at 7 MHz?" },
+    { 0, 1, 95,   "Yes. 640x256, 16 colours, Topaz 8. The text renderer writes straight into the bitplanes." },
+    { 0, 0, 100,  "How long does the login take?" },
+    { 0, 1, 103,  "47 seconds from program start. Three X25519 ladders at 7.7 s each, the rest is RSA and network." },
+    { 1, 0, 120,  "Coming to the meetup on Saturday? Bring the A500, everyone wants to see WhatsApp on the 1084 \xF0\x9F\x98\x8E" },
     { 1, 0, 122,  "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBB \xE2\x9D\xA4\xEF\xB8\x8F \xF0\x9F\x8E\x89 \xF0\x9F\xA6\xA9 \xF0\x9F\x87\xA9\xF0\x9F\x87\xAA" },   /* thumbs up + skin tone, heart + VS16, party, flamingo (unknown), DE flag */
-    { 1, 1, 125,  "Klar. Ich bringe auch das A2065-Kabel mit, falls das WLAN dort wieder spinnt." },
-    { 1, 0, 130,  "Super. Thomas fragt, ob die Gruppen schon gehen." },
-    { 1, 1, 132,  "Noch nicht - erst Einzelchats. Sender Keys kommen danach." },
-    { 2, 0, 140,  "Thomas: Ich bringe die Kickstart-ROMs mit" },
-    { 2, 0, 141,  "Sabine: und ich den Kuchen \xF0\x9F\x8E\x82" },
-    { 2, 0, 142,  "Thomas: Kuchen > ROMs" },
-    { 2, 0, 150,  "Sabine: Hat jemand noch ein Netzteil f\xC3\xBCr den 1084? Meins brummt." },
-    { 2, 0, 151,  "Thomas: Ich hab eins. Kondensatoren getauscht, l\xC3\xA4uft wie neu." },
-    { 3, 1, 160,  "Ich melde mich morgen, Papa." },
-    { 3, 0, 161,  "Gut. Gr\xC3\xBC\xC3\x9F" "e an alle!" },
-    { 4, 0, 170,  "Guten Tag, Ihr Bestellung (Fr\xC3\xA4smaschinenteile) ist eingetroffen. Abholung Mo-Fr 8-17 Uhr." },
-    { 4, 1, 172,  "Danke, ich komme Dienstag vorbei." },
-    { 0, 0, 180,  "Und Umlaute? \xC3\xA4\xC3\xB6\xC3\xBC\xC3\x84\xC3\x96\xC3\x9C\xC3\x9F - gehen die?" },
-    { 0, 1, 181,  "Alles ISO-8859-1 auf dem Schirm, UTF-8 auf der Leitung. Emoji werden zu :) und so." },
+    { 1, 1, 125,  "Sure. I'll bring the A2065 cable too, in case the WLAN there acts up again." },
+    { 1, 0, 130,  "Great. Thomas asks whether groups work yet." },
+    { 1, 1, 132,  "Not yet - one-to-one chats first. Sender keys come after that." },
+    { 2, 0, 140,  "Thomas: I'll bring the Kickstart ROMs" },
+    { 2, 0, 141,  "Sabine: and I'll bring the cake \xF0\x9F\x8E\x82" },
+    { 2, 0, 142,  "Thomas: cake > ROMs" },
+    { 2, 0, 150,  "Sabine: Does anyone have a spare power supply for the 1084? Mine hums." },
+    { 2, 0, 151,  "Thomas: I have one. Capacitors replaced, runs like new." },
+    { 3, 1, 160,  "I'll call you tomorrow, Dad." },
+    { 3, 0, 161,  "Good. Say hi to everyone!" },
+    { 4, 0, 170,  "Hello, your order (milling machine parts) has arrived. Pick-up Mon-Fri 8-17 h." },
+    { 4, 1, 172,  "Thanks, I'll come by on Tuesday." },
+    { 0, 0, 180,  "And umlauts? \xC3\xA4\xC3\xB6\xC3\xBC\xC3\x84\xC3\x96\xC3\x9C\xC3\x9F - do they work?" },
+    { 0, 1, 181,  "All ISO-8859-1 on the screen, UTF-8 on the wire. Emoji become 16x8 glyphs." },
     { 0, 0, 182,  "\xF0\x9F\x91\x8D \xF0\x9F\x8E\x89 \xE2\x9D\xA4\xEF\xB8\x8F" },
-    { 0, 1, 183,  "Siehst du? +1, *party* und <3." },
-    { 0, 0, 190,  "Donaudampfschifffahrtsgesellschaftskapit\xC3\xA4nsm\xC3\xBCtzenhalterungsschraubenschl\xC3\xBCsselsatz" },
-    { 0, 1, 191,  "Harte Umbr\xC3\xBC" "che gehen auch, siehst du ja." },
-    { 0, 0, 200,  "Mehrzeilig:\nzweite Zeile\ndritte Zeile" },
-    { 0, 1, 201,  "Kurz." },
-    { 0, 0, 210,  "Was meinst du, wie lange braucht der Signal-Ratchet pro Nachricht?" },
-    { 0, 1, 211,  "Eine X25519-Leiter beim Sitzungsaufbau, danach nur noch HMAC und AES - unter einer Sekunde." },
-    { 1, 0, 220,  "Moin! Der Stack ist TheWire13, der Treiber ein SANA-II-Wrapper um die A2065." },
-    { 1, 1, 221,  "Und der Speicher? 1 MiB Fast reicht f\xC3\xBCr den Login, der Client will 2 MiB." },
-    { 1, 0, 222,  "Das ist schneller als mein DSL-Router morgens \xF0\x9F\x98\x82" },
-    { 0, 0, 230,  "Und dann?" }, { 0, 1, 231, "Ja." }, { 0, 0, 232, "Und dann?" }, { 0, 1, 233, "Ja." },
-    { 0, 0, 234,  "Und dann?" }, { 0, 1, 235, "Ja." }, { 0, 0, 236, "Und dann?" }, { 0, 1, 237, "Ja." },
-    { 0, 0, 240,  "Ok, ich schreibe dir gleich noch mal. Lass den Amiga an!" },
-    { 0, 1, 241,  "Er l\xC3\xA4uft. Nachrichten kommen alle 7 Sekunden rein, sagt die Demo." },
+    { 0, 1, 183,  "See? Thumbs up, party and a heart." },
+    { 0, 0, 190,  "Pneumonoultramicroscopicsilicovolcanoconiosis-Supercalifragilisticexpialidocious-Antidisestablishmentarianism" },
+    { 0, 1, 191,  "Hard breaks work too, as you can see." },
+    { 0, 0, 200,  "Multi-line:\nsecond line\nthird line" },
+    { 0, 1, 201,  "Short." },
+    { 0, 0, 210,  "How long do you think the Signal ratchet takes per message?" },
+    { 0, 1, 211,  "One X25519 ladder when the session is set up, after that only HMAC and AES - under a second." },
+    { 1, 0, 220,  "Hi! The stack is TheWire13, the driver a SANA-II wrapper around the A2065." },
+    { 1, 1, 221,  "And the memory? 1 MiB Fast is enough for the login, the client wants 2 MiB." },
+    { 1, 0, 222,  "That is faster than my DSL router in the morning \xF0\x9F\x98\x82" },
+    { 0, 0, 230,  "And then?" }, { 0, 1, 231, "Yes." }, { 0, 0, 232, "And then?" }, { 0, 1, 233, "Yes." },
+    { 0, 0, 234,  "And then?" }, { 0, 1, 235, "Yes." }, { 0, 0, 236, "And then?" }, { 0, 1, 237, "Yes." },
+    { 0, 0, 240,  "Ok, I'll write again in a moment. Leave the Amiga on!" },
+    { 0, 1, 241,  "It's running. Messages come in every 7 seconds, the demo says." },
 };
 #define NSCRIPT (sizeof script / sizeof script[0])
 
 static const char *incoming[] = {
-    "Bist du noch da?", "Die Demo l\xC3\xA4uft schon eine Weile.", "Tippe doch mal was - Return schickt es ab.",
-    "F1 zeigt die Tasten.", "Shift+Auf bl\xC3\xA4ttert im Verlauf.", "Tab wechselt zur Chatliste.",
-    "Und Esc Esc beendet die Demo.", "Noch eine Nachricht mit \xC3\x84\xC3\x96\xC3\x9C.", "Letzte Runde \xF0\x9F\x91\x8B"
+    "Still there?", "The demo has been running for a while.", "Type something - Return sends it.",
+    "F1 shows the keys.", "Shift+Up pages through the history.", "Tab switches to the chat list.",
+    "And Esc Esc ends the demo.", "One more message with \xC3\x84\xC3\x96\xC3\x9C.", "Last round \xF0\x9F\x91\x8B"
 };
 
 int main(void)
@@ -135,7 +135,7 @@ int main(void)
     gui_set_log(log_gui);                           /* "emoji: unknown U+..." lines into the result file */
     gui_set_tz(3600);
     gui_set_time(now);
-    gui_set_connection(GUI_CONN_ONLINE, "Demo ohne Netz - web.whatsapp.com simuliert");
+    gui_set_connection(GUI_CONN_ONLINE, "Demo without a network - web.whatsapp.com simulated");
 
     for (i = 0; i < 5; i++) gui_add_chat(chat_jid[i], chat_name[i]);
     t0 = ticks_now();
@@ -206,9 +206,9 @@ int main(void)
     }
         {   /* an incoming one-line message with three emoji against one with plain text: the glyph path (4 planes + mask) */
             ULONG sum = 0, sum0 = 0; int k;
-            for (k = 0; k < 6; k++) { gui_add_message(gui_current_chat(), 0, BASE + 400 + k, "Emoji-Test \xF0\x9F\x98\x80 \xE2\x9D\xA4 \xF0\x9F\x91\x8D ok", -1, GUI_ST_READ); t0 = ticks_now(); gui_redraw_dirty(); t1 = ticks_now(); sum += t1 - t0; }
+            for (k = 0; k < 6; k++) { gui_add_message(gui_current_chat(), 0, BASE + 400 + k, "Emoji test \xF0\x9F\x98\x80 \xE2\x9D\xA4 \xF0\x9F\x91\x8D ok", -1, GUI_ST_READ); t0 = ticks_now(); gui_redraw_dirty(); t1 = ticks_now(); sum += t1 - t0; }
             timing("incoming message with three emoji (glyph path)", 6, 0, sum);
-            for (k = 0; k < 6; k++) { gui_add_message(gui_current_chat(), 0, BASE + 410 + k, "Emoji-Test :) <3 +1 ok", -1, GUI_ST_READ); t0 = ticks_now(); gui_redraw_dirty(); t1 = ticks_now(); sum0 += t1 - t0; }
+            for (k = 0; k < 6; k++) { gui_add_message(gui_current_chat(), 0, BASE + 410 + k, "Emoji test :) <3 +1 ok", -1, GUI_ST_READ); t0 = ticks_now(); gui_redraw_dirty(); t1 = ticks_now(); sum0 += t1 - t0; }
             timing("the same message with ASCII instead of the emoji", 6, 0, sum0);
         }
 
@@ -231,7 +231,7 @@ int main(void)
             ULONG sum = 0;
             gui_set_scroll_mode(modes[m]);
             for (k = 0; k < 6; k++) {                    /* the repaint alone (the model call is measured above) */
-                gui_add_message(cur, k & 1, now + k, k & 1 ? "Ja, und?" : "Noch eine Nachricht f\xC3\xBCr die Zeitmessung.", -1, GUI_ST_READ);
+                gui_add_message(cur, k & 1, now + k, k & 1 ? "Yes, and?" : "One more message for the timing.", -1, GUI_ST_READ);
                 t0 = ticks_now(); gui_redraw_dirty(); t1 = ticks_now(); sum += t1 - t0;
             }
             timing(names[m], 6, 0, sum);
@@ -240,7 +240,7 @@ int main(void)
         gui_set_scroll_mode(GUI_SCROLL_BLIT);
         /* a two-line message (wrap) */
         { ULONG sum = 0;
-        for (k = 0; k < 4; k++) { gui_add_message(cur, 0, now + 10 + k, "Eine l\xC3\xA4ngere Nachricht, die sicher auf zwei Zeilen umbrochen wird, damit der Scroll zwei Zeilen weit geht.", -1, GUI_ST_READ); t0 = ticks_now(); gui_redraw_dirty(); t1 = ticks_now(); sum += t1 - t0; }
+        for (k = 0; k < 4; k++) { gui_add_message(cur, 0, now + 10 + k, "A longer message that certainly wraps onto two lines, so that the scroll moves two lines at once.", -1, GUI_ST_READ); t0 = ticks_now(); gui_redraw_dirty(); t1 = ticks_now(); sum += t1 - t0; }
         timing("incoming two-line message, blit scroll", 4, 0, sum); }
         /* what the bubble look costs: the same one-line messages without the air lines, without the antialias */
         { static const int looks[2][2] = { { 0, 1 }, { 1, 0 } };
@@ -249,7 +249,7 @@ int main(void)
           for (l = 0; l < 2; l++) {
               ULONG sum = 0;
               gui_set_bubble_look(looks[l][0], looks[l][1]); gui_redraw_all();
-              for (k = 0; k < 6; k++) { gui_add_message(cur, k & 1, now + 30 + k, k & 1 ? "Ja, und?" : "Noch eine Nachricht f\xC3\xBCr die Zeitmessung.", -1, GUI_ST_READ); t0 = ticks_now(); gui_redraw_dirty(); t1 = ticks_now(); sum += t1 - t0; }
+              for (k = 0; k < 6; k++) { gui_add_message(cur, k & 1, now + 30 + k, k & 1 ? "Yes, and?" : "One more message for the timing.", -1, GUI_ST_READ); t0 = ticks_now(); gui_redraw_dirty(); t1 = ticks_now(); sum += t1 - t0; }
               timing(lnames[l], 6, 0, sum);
           }
           gui_set_bubble_look(1, 1); }
@@ -269,7 +269,7 @@ int main(void)
 
     /* ---- status tick on the newest own message, chat switch ---- */
     {
-        ULONG id = gui_add_message(cur, 1, now + 20, "Eigene Nachricht f\xC3\xBCr den Status-Haken.", -1, GUI_ST_PENDING);
+        ULONG id = gui_add_message(cur, 1, now + 20, "Own message for the status tick.", -1, GUI_ST_PENDING);
         gui_redraw_dirty();
         t0 = ticks_now();
         for (i = 0; i < 6; i++) { gui_set_status(cur, id, (i & 1) ? GUI_ST_READ : GUI_ST_DELIVERED); gui_redraw_dirty(); }
@@ -294,7 +294,7 @@ int main(void)
     {
         ULONG t_loop = ticks_now(), last_msg = t_loop, last_clock = t_loop, keys = 0, key_ticks = 0, key_max = 0, msgs_in = 0, act_sends = 0;
         int n_in = 0, quit = 0;
-        gui_set_connection(GUI_CONN_ONLINE, "Demo: 60 s interaktiv, Nachricht alle 7 s");
+        gui_set_connection(GUI_CONN_ONLINE, "Demo: 60 s interactive, a message every 7 s");
         gui_redraw_dirty();
         {   /* sound self-test: a 0.5 s 440 Hz square wave on one channel, played three times with 2 s between them,
              * io_Error and the time until the write completes are logged (live runs 18/19: the user heard 1 of 4) */

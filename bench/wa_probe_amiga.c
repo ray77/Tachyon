@@ -55,6 +55,7 @@
 #include "../proto/signal.h"
 #include "../ui/screen.h"
 #include "../ui/gui.h"
+#include "../../ui/lang.h"                                           /* the visible texts, English / German */
 #include "../ui/sound.h"
 #include "../proto/store.h"
 static void notify_play(void);                 /* below: the notification sound on an incoming text */
@@ -183,6 +184,21 @@ static void tdir_detect(void)
     me->pr_WindowPtr = (APTR)-1;                                      /* no "Please insert volume Tachyon" requester */
     if ((l = Lock((STRPTR)"Tachyon:", SHARED_LOCK)) != 0) { UnLock(l); tdir = "Tachyon:"; }
     me->pr_WindowPtr = old;
+}
+
+/* the language of every visible text (docs/UI.md "Sprache"): tachyon.lang holds "de" or "en"; no file = English.
+ * Written when the user switches in the help (GUI_ACT_LANGUAGE). */
+static void lang_load(void)
+{
+    uint8_t b[4]; LONG n = read_file(TP("tachyon.lang"), b, sizeof b);
+    gui_set_language(n >= 2 && (b[0] == 'd' || b[0] == 'D'));
+}
+static void lang_save(void)
+{
+    BPTR f = Open((STRPTR)TP("tachyon.lang"), MODE_NEWFILE);
+    if (!f) { log_line(0, "lang: cannot write tachyon.lang"); return; }
+    Write(f, (APTR)(lang_cur ? "de\n" : "en\n"), 3); Close(f);
+    logf1("lang: %s written to tachyon.lang", lang_cur ? "de" : "en", 0);
 }
 
 /* DateStamp days (since 1978-01-01) -> "YYYYMMDDHHMMSSZ"; 1 if the year is plausible for a live certificate check */
@@ -424,8 +440,8 @@ static int chat_for(const char *user, int lid, const char *pushname);
 static int self_chat(void)
 {
     int c = gui_find_chat(self_jid);
-    if (c < 0) { c = gui_add_chat(self_jid, "Du"); if (c >= 0) chat_named[c] = 1; }
-    if (c >= 0) { gui_set_chat_name(c, "Du"); store_bind(c, creds.jid_user, creds.lid_user, "Du"); }
+    if (c < 0) { c = gui_add_chat(self_jid, T(L_YOU)); if (c >= 0) chat_named[c] = 1; }
+    if (c >= 0) { gui_set_chat_name(c, T(L_YOU)); store_bind(c, creds.jid_user, creds.lid_user, T(L_YOU)); }
     return c;
 }
 /* the chats known before any text arrives: "Du", the console peer, one per session entry with a known number */
@@ -452,8 +468,8 @@ static void wipe_history(void)
     for (i = 0; i < 4; i++) { outq[i].gui_id = 0; outq[i].st_chat = -1; }
     sending_gui_id = 0; sending_st_chat = -1;
     if (creds.jid_user[0]) self_chat();                                  /* the list starts empty but for "Du" */
-    if (r < 0) wa_fmt(l, sizeof l, "Historie: Dateien nicht gel\xC3\xB6scht (%s)", store_errstr(r), 0);
-    gui_conn_set(gui_conn_now, r < 0 ? l : "Historie gel\xC3\xB6scht");
+    if (r < 0) wa_fmt(l, sizeof l, T(L_HISTORY_NOT_WIPED), store_errstr(r), 0);
+    gui_conn_set(gui_conn_now, r < 0 ? l : T(L_HISTORY_WIPED));
     wa_fmt(l, sizeof l, "store: chats wiped by the user (store_wipe: %s), %u chats left", store_errstr(r), (uint32_t)gui_chat_count());
     log_line(0, l);
     gui_redraw_all();
@@ -567,6 +583,7 @@ static void gui_tick(void)
         else if (act == GUI_ACT_QUIT) gui_quit = 1;
         else if (act == GUI_ACT_WIPE_HISTORY) wipe_history();
         else if (act == GUI_ACT_NEW_CHAT) new_chat_by_number();
+        else if (act == GUI_ACT_LANGUAGE) { lang_save(); if (creds.jid_user[0]) self_chat(); }   /* the self chat is renamed "You"/"Du" */
         if (key == SCR_KEY_TIMEOUT) break;
     }
     u = now_unix();
@@ -582,13 +599,13 @@ static void on_state(void *ctx, int state, const char *detail)
     char l[64]; (void)ctx;
     if (!gui_on) return;
     switch (state) {
-    case WA_CONN_TLS:    gui_conn_set(GUI_CONN_CONNECTING, "TLS 1.3 zu web.whatsapp.com ..."); break;
-    case WA_CONN_WS:     gui_conn_set(GUI_CONN_HANDSHAKE, "WebSocket offen, Noise XX ..."); break;
-    case WA_CONN_NOISE:  gui_conn_set(GUI_CONN_HANDSHAKE, creds.paired ? "Noise XX steht, Anmeldung ..." : "Noise XX steht, Pairing ..."); break;
-    case WA_CONN_LOGIN:  wa_fmt(l, sizeof l, "angemeldet als :%u, passiv", creds.jid_device); gui_conn_set(GUI_CONN_ONLINE, l); break;
-    case WA_CONN_ONLINE: gui_conn_set(GUI_CONN_ONLINE, "web.whatsapp.com, Noise XX, online"); break;
-    case WA_CONN_CLOSED: gui_conn_set(GUI_CONN_OFFLINE, "Verbindung beendet"); break;
-    default:             wa_fmt(l, sizeof l, "Fehler: %s", detail && detail[0] == 'R' && detail[7] == ' ' ? detail + 8 : detail ? detail : "?"); gui_conn_set(GUI_CONN_ERROR, l); break;
+    case WA_CONN_TLS:    gui_conn_set(GUI_CONN_CONNECTING, T(L_CONN_TLS)); break;
+    case WA_CONN_WS:     gui_conn_set(GUI_CONN_HANDSHAKE, T(L_CONN_WS)); break;
+    case WA_CONN_NOISE:  gui_conn_set(GUI_CONN_HANDSHAKE, creds.paired ? T(L_CONN_NOISE_LOGIN) : T(L_CONN_NOISE_PAIR)); break;
+    case WA_CONN_LOGIN:  wa_fmt(l, sizeof l, T(L_CONN_LOGGED_IN), creds.jid_device); gui_conn_set(GUI_CONN_ONLINE, l); break;
+    case WA_CONN_ONLINE: gui_conn_set(GUI_CONN_ONLINE, T(L_CONN_ONLINE)); break;
+    case WA_CONN_CLOSED: gui_conn_set(GUI_CONN_OFFLINE, T(L_CONN_CLOSED)); break;
+    default:             wa_fmt(l, sizeof l, T(L_CONN_ERROR), detail && detail[0] == 'R' && detail[7] == ' ' ? detail + 8 : detail ? detail : "?"); gui_conn_set(GUI_CONN_ERROR, l); break;
     }
     gui_redraw_dirty();
 }
@@ -750,10 +767,10 @@ static int gui_start(void)
     if (!now_unix() && host_now[0] && (unix_base = clockstr_to_unix(host_now)) != 0) unix_base_ms = now_ms();   /* the Amiga clock is unset: host time */
     gui_set_time(now_unix());
     wa_fmt(self_jid, sizeof self_jid, "%s@s.whatsapp.net", creds.jid_user[0] ? creds.jid_user : "0");
-    if (creds.jid_user[0]) gui_add_chat(self_jid, "Du");
+    if (creds.jid_user[0]) gui_add_chat(self_jid, T(L_YOU));
     store_start();                                                       /* the chats, names and last lines this device saw */
     seed_chats();                                                        /* the console peer and one chat per session entry */
-    gui_conn_set(GUI_CONN_CONNECTING, "Schl\xC3\xBCssel werden berechnet ...");   /* UTF-8: gui_set_connection converts to Latin-1 (live run 9 showed "Schl?ssel") */
+    gui_conn_set(GUI_CONN_CONNECTING, T(L_KEYS_COMPUTING));   /* UTF-8: gui_set_connection converts to Latin-1 (live run 9 showed "Schl?ssel") */
     gui_redraw_all();
     fast_after_gui = AvailMem(MEMF_FAST);
     wa_fmt(l, sizeof l, "gui: screen + chat interface up in %u ms: %u chats, arena 32 KiB in %s RAM, text %s, Fast RAM %u -> %u bytes free", now_ms() - t0, (uint32_t)gui_chat_count(),
@@ -766,7 +783,7 @@ static void gui_end(int ok, const char *result)
 {
     uint32_t t0; char l[64];
     if (!gui_on) return;
-    wa_fmt(l, sizeof l, "%s - Taste schlie\xC3\x9Ft", ok ? "Ende" : "Abbruch");
+    wa_fmt(l, sizeof l, T(L_END_KEY), ok ? T(L_END_DONE) : T(L_END_ABORT));
     gui_conn_set(ok ? GUI_CONN_OFFLINE : GUI_CONN_ERROR, l);
     gui_redraw_dirty();
     (void)result;
@@ -786,7 +803,7 @@ static void collect_entropy(void)
         LONG key = scr_wait_key(1); UWORD j = REG16(0xDFF00A);                /* one frame at most */
         if (key != SCR_KEY_TIMEOUT) { entropy_sample((uint32_t)key); events++; }
         if (j != lastj) { lastj = j; entropy_sample(0x4D4F5553UL); events++; }  /* "MOUS": the counters moved */
-        if (events / 4 != shown) { shown = events / 4; wa_fmt(l, sizeof l, "Zufall: Maus bewegen, Tasten %u/256", events, 0); gui_conn_set(GUI_CONN_CONNECTING, l); gui_redraw_dirty(); }
+        if (events / 4 != shown) { shown = events / 4; wa_fmt(l, sizeof l, T(L_ENTROPY), events, 0); gui_conn_set(GUI_CONN_CONNECTING, l); gui_redraw_dirty(); }
     }
     pool_events += events;
     wa_fmt(l, sizeof l, "rng: %u user events in %u ms", events, now_ms() - t0); log_line(0, l);
@@ -936,15 +953,13 @@ int main(void)
     SysBase = *(struct ExecBase **)4L;
     DOSBase = (struct DosLibrary *)OpenLibrary((STRPTR)"dos.library", 0);
     if (!DOSBase) return 20;
-    tdir_detect();
+    tdir_detect(); lang_load();                                         /* the language file lives next to the other files */
     con = Output();
     if (!con || !IsInteractive(con)) { owncon = Open((STRPTR)"CON:0/11/640/245/Tachyon - Protokoll", MODE_NEWFILE); if (owncon) con = owncon; }
     logfile = Open((STRPTR)TP("result.txt"), MODE_NEWFILE);
     vb_start(); tick0 = ticks_now();
     out("Tachyon WhatsApp probe on the A500: bsdsocket.library -> TLS 1.3 -> WebSocket -> Noise XX\n");
-    { static const char hint[] = "Bitte warten. Der 68000 rechnet: Identitaet, Schluessel und Prekeys bis zu 60 s, dann TLS ca. 32 s und Noise ca. 42 s\n"
-                                 "je Verbindung; ein Punkt alle 2 s heisst: es geht weiter. Beim Pairing erscheint der QR-Code auf einem eigenen Schirm.\n";
-      if (con) Write(con, (APTR)hint, str_len(hint)); }
+    if (con) Write(con, (APTR)T(L_CONSOLE_HINT), str_len(T(L_CONSOLE_HINT)));     /* the language was read by lang_load() */
 
     /* inputs */
     rng_pool_init(&pool); entropy_sample(0x53545254UL);                /* "STRT": the timers and the beam at program start */
@@ -1057,7 +1072,7 @@ int main(void)
     if (!wa_probe_prepare(&io)) { out(io.result); out("\n"); gui_end(0, io.result); finish(); return 10; }
     t_prep = now_ms() - t_prep;
     { char l[120]; wa_fmt(l, sizeof l, "mem: after the buffers (%u Chip blocks, staging %u KB): Chip %u KB free, Fast %u KB free (before the stack starts)", (uint32_t)chip_n, chip_n ? (uint32_t)chip_sizes[chip_n - 1] / 1024 : 0, (uint32_t)AvailMem(MEMF_CHIP) / 1024, (uint32_t)AvailMem(MEMF_FAST) / 1024); log_line(0, l); }
-    if (gui_on) { gui_conn_set(GUI_CONN_CONNECTING, "Warte auf den TCP/IP-Stack ..."); gui_tick(); }
+    if (gui_on) { gui_conn_set(GUI_CONN_CONNECTING, T(L_WAIT_STACK)); gui_tick(); }
 
     /* the stack: TheWire13 is started by the Startup-Sequence just after us and needs a few seconds */
     for (tries = 0; tries < 120; tries++) {
@@ -1076,7 +1091,7 @@ int main(void)
          * already looked plausible: FS-UAE sets the Amiga clock to the host's LOCAL time, we count in UTC, and the first
          * start went online with +1 h. */
         uint32_t t0 = now_ms(); int ntp_done = 0; BPTR l;
-        if (gui_on) { gui_conn_set(GUI_CONN_CONNECTING, "Warte auf die Uhrzeit (mini_ntp) ..."); gui_tick(); }
+        if (gui_on) { gui_conn_set(GUI_CONN_CONNECTING, T(L_WAIT_CLOCK)); gui_tick(); }
         while (now_ms() - t0 < 30000) {                                /* mini_ntp took 12 s in the test runs (DNS + NTP) */
             struct Process *pr = (struct Process *)FindTask(0); APTR oldwin = pr->pr_WindowPtr; pr->pr_WindowPtr = (APTR)-1;
             l = Lock((STRPTR)TP("ntp.done"), SHARED_LOCK); pr->pr_WindowPtr = oldwin;
@@ -1095,11 +1110,11 @@ int main(void)
         log_line(0, "offline: offline.txt present - stopping before the DNS lookup, no connection made");
         wa_fmt(aline, sizeof aline, "RESULT: offline test - screen %s, stack up after %u tries, clock %s\n", gui_on ? "up" : "off", tries + 1, clock_ok ? nowstr : "not set");
         out(aline);
-        if (gui_on) { gui_conn_set(GUI_CONN_OFFLINE, "Offline-Test: keine Verbindung"); gui_tick(); Delay(250); }
+        if (gui_on) { gui_conn_set(GUI_CONN_OFFLINE, T(L_OFFLINE_TEST)); gui_tick(); Delay(250); }
         gui_end(1, "offline"); finish(); return 0;
     }
     t_dns = now_ms();
-    if (gui_on) { gui_conn_set(GUI_CONN_CONNECTING, "DNS: web.whatsapp.com ..."); gui_tick(); }
+    if (gui_on) { gui_conn_set(GUI_CONN_CONNECTING, T(L_DNS)); gui_tick(); }
     if (!bsdsock_resolve(&net, "web.whatsapp.com", waip[0] ? waip : 0, &wa_addr)) {
         logf1("net: %s failed, errno %u, and no waip.txt fallback", net.fail ? net.fail : "resolve", (uint32_t)net.err);
         out("RESULT: name resolution failed\n"); gui_end(0, "dns"); finish(); return 10;
@@ -1108,7 +1123,7 @@ int main(void)
     bsdsock_ntoa(wa_addr, addr);
     logf1("dns: web.whatsapp.com -> %s in %u ms", addr, t_dns);
     t_conn = now_ms();
-    if (gui_on) { char l[48]; wa_fmt(l, sizeof l, "TCP zu %s:443 ...", addr); gui_conn_set(GUI_CONN_CONNECTING, l); gui_tick(); }
+    if (gui_on) { char l[48]; wa_fmt(l, sizeof l, T(L_TCP_TO), addr); gui_conn_set(GUI_CONN_CONNECTING, l); gui_tick(); }
     if (!bsdsock_connect(&net, wa_addr, 443)) {
         logf1("tcp: %s failed, errno %u", net.fail ? net.fail : "connect", (uint32_t)net.err);
         out("RESULT: TCP connect failed\n"); gui_end(0, "tcp"); finish(); return 10;

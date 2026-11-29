@@ -41,6 +41,7 @@
                                      * chat and message files (names stay) and calls gui_clear_all() */
 #define GUI_ACT_NEW_CHAT 5          /* F3, a phone number typed, Return: gui_take_outgoing hands over the digits (country code
                                      * first, no +, at least 6); the caller opens or creates the chat and selects it */
+#define GUI_ACT_LANGUAGE 6          /* the user switched the language in the help (E / D): persist gui_language() */
 
 /* text/scroll paths (gui_set_text_mode / gui_set_scroll_mode), measured in the demo */
 #define GUI_TEXT_FAST   1           /* own renderer into the planes (ui/ftext.c) */
@@ -119,6 +120,9 @@ int   gui_latin1_to_utf8(const UBYTE *s, int n, char *out, int cap);    /* retur
 int   gui_emoji_index(ULONG cp);                             /* glyph index or -1 */
 /* a line sink for one-off diagnostics ("emoji: unknown U+1F9A9", once per code point and run); NULL = silent */
 void  gui_set_log(void (*fn)(const char *line));
+/* language of every visible text (ui/lang.h): 0 English (the default), 1 German; the caller persists the choice */
+void  gui_set_language(int de);
+int   gui_language(void);
 /* the input cursor fades in and out by palette animation (pen 12 only, no bitplane writes): call this from the idle
  * loop every ~25-50 ms with a millisecond clock; one scr_set_pen when the level changes. Ramp 16 steps up in 0.8 s,
  * 0.2 s bright, 16 steps down in 0.8 s, 0.2 s dark; a key restarts at bright. Off (dark) while the list has focus. */

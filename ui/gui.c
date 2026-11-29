@@ -26,6 +26,7 @@
 #include "font8.h"
 #include "ftext.h"
 #include "emoji16.h"              /* generated: 16x8 emoji glyphs + code point map (tools/emoji16_gen.py) */
+#include "lang.h"                 /* every visible text, English and German */
 
 /* ---- geometry ----------------------------------------------------------------------------------------- */
 #define COLS        80
@@ -357,10 +358,11 @@ int gui_latin1_to_utf8(const UBYTE *s, int n, char *out, int cap)
 #define SLOT_CONV   (SLOT_FOOT + 1)                 /* 25 rows */
 #define SLOT_INPUT  (SLOT_CONV + CONV_ROWS)         /* 2 rows */
 #define SLOT_STATUS (SLOT_INPUT + 2)
-#define SLOT_HELP   (SLOT_STATUS + 1)               /* 13 rows */
-#define NSLOTS      (SLOT_HELP + 13)
+#define HELP_SLOTS  (1 + L_HELP_N)                  /* title + the help lines */
+#define SLOT_HELP   (SLOT_STATUS + 1)
+#define NSLOTS      (SLOT_HELP + HELP_SLOTS)
 #define HELP_COLS   55
-#define SHADOW_CELLS (80 + 2 * LIST_VISIBLE * LIST_COLS + LIST_COLS + CONV_ROWS * (CONV_COLS + 1) + 2 * CONV_COLS + 80 + 13 * HELP_COLS)
+#define SHADOW_CELLS (80 + 2 * LIST_VISIBLE * LIST_COLS + LIST_COLS + CONV_ROWS * (CONV_COLS + 1) + 2 * CONV_COLS + 80 + HELP_SLOTS * HELP_COLS)
 static UBYTE  shadow[SHADOW_CELLS * 3];             /* ch, fg<<4|bg, style (0xFF = unknown) */
 static UWORD  slot_off[NSLOTS];
 static int    blit_pending;                         /* a blitter call since the last WaitBlit */
@@ -839,10 +841,11 @@ static int rows_equal(const struct row *a, const struct row *b)
 static int day_label(ULONG day, UBYTE *out)
 {
     ULONG y, m, d;
-    if (today_day && day == today_day) { bcopy_(out, "Heute", 5); return 5; }
-    if (today_day && day + 1 == today_day) { bcopy_(out, "Gestern", 7); return 7; }
+    if (today_day && day == today_day) { int n = slen(T(L_TODAY)); bcopy_(out, (const UBYTE *)T(L_TODAY), n); return n; }
+    if (today_day && day + 1 == today_day) { int n = slen(T(L_YESTERDAY)); bcopy_(out, (const UBYTE *)T(L_YESTERDAY), n); return n; }
     civil(day, &y, &m, &d);
-    put_dec(out, d, 2); out[2] = '.'; put_dec(out + 3, m, 2); out[5] = '.'; put_dec(out + 6, y, 4);
+    if (lang_cur == LANG_DE) { put_dec(out, d, 2); out[2] = '.'; put_dec(out + 3, m, 2); out[5] = '.'; put_dec(out + 6, y, 4); }   /* 27.11.2026 */
+    else { put_dec(out, y, 4); out[4] = '-'; put_dec(out + 5, m, 2); out[7] = '-'; put_dec(out + 8, d, 2); }                     /* 2026-11-27 (ISO, unambiguous) */
     return 10;
 }
 
@@ -995,11 +998,11 @@ static void redraw_conv(void)
 static const char *conn_word(int st, int *pen)
 {
     switch (st) {
-    case GUI_CONN_ONLINE: *pen = P_GREEN; return "online";
-    case GUI_CONN_CONNECTING: *pen = P_YELLOW; return "verbinde";
-    case GUI_CONN_HANDSHAKE: *pen = P_YELLOW; return "Handshake";
-    case GUI_CONN_ERROR: *pen = P_RED; return "Fehler";
-    default: *pen = P_RED; return "offline";
+    case GUI_CONN_ONLINE: *pen = P_GREEN; return T(L_ONLINE);
+    case GUI_CONN_CONNECTING: *pen = P_YELLOW; return T(L_CONNECTING);
+    case GUI_CONN_HANDSHAKE: *pen = P_YELLOW; return T(L_HANDSHAKE);
+    case GUI_CONN_ERROR: *pen = P_RED; return T(L_ERROR);
+    default: *pen = P_RED; return T(L_OFFLINE);
     }
 }
 
@@ -1016,7 +1019,7 @@ static void draw_header(void)
         c = cells_put(CONV_COL, ch->name, ch->name_len, P_WHITE, P_PANEL, FTEXT_BOLD, COLS);
         n = dec_len(ch->count); put_dec(t, ch->count, 0);
         c = cells_put(c + 2, t, n, P_GREY, P_PANEL, 0, COLS);
-        cells_puts(c + 1, ch->count == 1 ? "Nachricht" : "Nachrichten", P_GREY, P_PANEL, 0, COLS - 12 - wl);
+        cells_puts(c + 1, ch->count == 1 ? T(L_MSG_ONE) : T(L_MSG_MANY), P_GREY, P_PANEL, 0, COLS - 12 - wl);
     }
     c = COLS - 2 - wl;
     cells_put1(c - 2, F8_DOT, pen, P_PANEL);
@@ -1067,7 +1070,7 @@ static void draw_list_footer(void)
     int below = nchats - list_top - LIST_VISIBLE, c = 1;
     cells_clear(0, LIST_COLS, P_LIST);
     if (list_top > 0) { UBYTE t[4]; cells_put1(c, F8_ARROW_UP, P_GREY, P_LIST); put_dec(t, (ULONG)list_top, 0); c = cells_put(c + 2, t, dec_len((ULONG)list_top), P_GREY, P_LIST, 0, COLS) + 2; }
-    if (below > 0) { UBYTE t[4]; cells_put1(c, F8_ARROW_DN, P_GREY, P_LIST); put_dec(t, (ULONG)below, 0); c = cells_put(c + 2, t, dec_len((ULONG)below), P_GREY, P_LIST, 0, COLS); cells_puts(c + 1, "weitere", P_GREY, P_LIST, 0, LIST_COLS); }
+    if (below > 0) { UBYTE t[4]; cells_put1(c, F8_ARROW_DN, P_GREY, P_LIST); put_dec(t, (ULONG)below, 0); c = cells_put(c + 2, t, dec_len((ULONG)below), P_GREY, P_LIST, 0, COLS); cells_puts(c + 1, T(L_MORE), P_GREY, P_LIST, 0, LIST_COLS); }
     flush_cells(SLOT_FOOT, 0, LIST_COLS, LIST_FOOT_Y);
 }
 
@@ -1096,8 +1099,8 @@ static void draw_input(void)
     for (row = 0; row < 2; row++) {
         int y = row ? INPUT_ROW2 : INPUT_ROW1;
         cells_clear(CONV_COL, CONV_COLS, P_INPUT);
-        if (input_len == 0 && row == 0 && newchat) cells_puts(INPUT_COL + 1, "Neuer Chat: Rufnummer mit Landesvorwahl, z.B. 4917...", P_GREY, P_INPUT, 0, COLS);   /* cell 0 is the cursor */
-        else if (input_len == 0 && row == 0 && focus != 1) cells_puts(INPUT_COL, "Nachricht schreiben ...", P_GREY, P_INPUT, 0, COLS);
+        if (input_len == 0 && row == 0 && newchat) cells_puts(INPUT_COL + 1, T(L_NEWCHAT_HINT), P_GREY, P_INPUT, 0, COLS);   /* cell 0 is the cursor */
+        else if (input_len == 0 && row == 0 && focus != 1) cells_puts(INPUT_COL, T(L_PLACEHOLDER), P_GREY, P_INPUT, 0, COLS);
         for (k = 0; k < INPUT_COLS; k++) {
             int idx = input_win + row * INPUT_COLS + k, c = INPUT_COL + k;
             if (idx < input_len) cells_put1(c, input[idx], P_WHITE, P_INPUT);
@@ -1119,10 +1122,10 @@ static void draw_status(void)
 {
     cells_clear(0, COLS, P_PANEL);
     if (conn_detail_len) cells_put(1, conn_detail, conn_detail_len > 36 ? 36 : conn_detail_len, P_LTGREY, P_PANEL, 0, 38);
-    if (esc_armed) cells_puts(40, "Esc nochmal: Beenden", P_YELLOW, P_PANEL, 0, 73);
-    else if (newchat) cells_puts(40, "Neuer Chat: Nummer, Return. Esc", P_YELLOW, P_PANEL, 0, 73);
-    else if (focus == 1) cells_puts(40, "F1 Hilfe  Tab Chatliste  Return", P_GREY, P_PANEL, 0, 73);
-    else cells_puts(40, "F1 Hilfe  Tab Eingabe  Auf/Ab", P_GREY, P_PANEL, 0, 73);
+    if (esc_armed) cells_puts(40, T(L_ESC_AGAIN), P_YELLOW, P_PANEL, 0, 73);
+    else if (newchat) cells_puts(40, T(L_NEWCHAT_STATUS), P_YELLOW, P_PANEL, 0, 73);
+    else if (focus == 1) cells_puts(40, T(L_HINT_INPUT), P_GREY, P_PANEL, 0, 73);
+    else cells_puts(40, T(L_HINT_LIST), P_GREY, P_PANEL, 0, 73);
     if (clk_hh >= 0) { UBYTE t[5]; put_dec(t, (ULONG)clk_hh, 2); t[2] = ':'; put_dec(t + 3, (ULONG)clk_mm, 2); cells_put(74, t, 5, P_WHITE, P_PANEL, 0, COLS); }
     flush_cells(SLOT_STATUS, 0, COLS, STATUS_TEXT_Y);
     status_dirty = 0;
@@ -1131,41 +1134,26 @@ static void draw_status(void)
 #define HELP_COL 23
 #define HELP_Y 32
 #define HELP_KEYW 15                /* width of the key column (green) */
-static const char *help_lines[] = {
-    "Tab            Fokus Chatliste <-> Eingabe",
-    "Auf / Ab       Chat w\xE4hlen (Liste), Verlauf (Eingabe)",
-    "Shift+Auf/Ab   Verlauf seitenweise bl\xE4ttern",
-    "Return         Chat \xF6" "ffnen / Nachricht senden",
-    "Links / Rechts Cursor, mit Shift: Anfang / Ende",
-    "Backspace, Del Zeichen l\xF6schen",
-    "F2             Einf\xFCgen / \xDC" "berschreiben",
-    "F3             Neuer Chat: Rufnummer eingeben, Return",
-    "Esc            Eingabe l\xF6schen, zweimal: Beenden",
-    "Amiga+Q        Beenden",
-    "F1 / Help      diese Hilfe (jede Taste schlie\xDFt sie)",
-    "L              Alle Chats l\xF6schen (Namen bleiben)",   /* the last line is the button */
-    0
-};
+/* the help lines come from the language table (ui/lang.h, L_HELP_FIRST .. L_HELP_WIPE); the last line is the button */
 #define HELP_LINE_Y(i) (HELP_Y + 2 + 8 * ((i) + 2))
-static int help_count(void) { int n = 0; while (help_lines[n]) n++; return n; }
+static int help_count(void) { return L_HELP_N; }
 
 static void draw_help(void)
 {
-    int i, n = 0, y;
-    while (help_lines[n]) n++;
-    for (i = 0; i < 13; i++) shadow_invalidate(SLOT_HELP + i);
+    int i, n = L_HELP_N, y;
+    for (i = 0; i < HELP_SLOTS; i++) shadow_invalidate(SLOT_HELP + i);
     d_fill(HELP_COL, HELP_Y, HELP_COLS, 8 * (n + 3) + 4, P_GREY);                /* frame */
     d_fill(HELP_COL + 1, HELP_Y + 2, HELP_COLS - 2, 8 * (n + 3), P_SEL);
     cells_clear(HELP_COL + 1, HELP_COLS - 2, P_GREEN);
-    cells_puts(HELP_COL + 2, "Tachyon - Tasten", P_BLACK, P_GREEN, FTEXT_BOLD, COLS);
+    cells_puts(HELP_COL + 2, T(L_HELP_TITLE), P_BLACK, P_GREEN, FTEXT_BOLD, COLS);
     flush_cells(SLOT_HELP, HELP_COL + 1, HELP_COLS - 2, HELP_Y + 2);
     for (i = 0; i < n; i++) {
         int button = (i == n - 1), bg = button ? (wipe_ask ? P_RED : P_IN) : P_SEL;
         y = HELP_LINE_Y(i);
         cells_clear(HELP_COL + 1, HELP_COLS - 2, bg);
-        if (button && wipe_ask) cells_puts(HELP_COL + 1, "Alle Chats l\xF6schen? Namen bleiben. J = ja, sonst nein", P_WHITE, bg, FTEXT_BOLD, HELP_COL + HELP_COLS - 1);   /* 53 cells */
+        if (button && wipe_ask) cells_puts(HELP_COL + 1, T(L_WIPE_ASK), P_WHITE, bg, FTEXT_BOLD, HELP_COL + HELP_COLS - 1);   /* up to 53 cells */
         else {
-            cells_puts(HELP_COL + 2, help_lines[i], P_WHITE, bg, 0, HELP_COL + HELP_COLS - 1);
+            cells_puts(HELP_COL + 2, T(L_HELP_FIRST + i), P_WHITE, bg, 0, HELP_COL + HELP_COLS - 1);
             { int k; for (k = HELP_COL + 2; k < HELP_COL + 2 + HELP_KEYW; k++) cell_fg[k] = P_GREEN; }   /* the key column */
         }
         flush_cells(SLOT_HELP + 1 + i, HELP_COL + 1, HELP_COLS - 2, y);
@@ -1175,8 +1163,7 @@ static void draw_help(void)
 
 static void help_close(void)
 {
-    int n = 0, y0, y1;
-    while (help_lines[n]) n++;
+    int n = L_HELP_N, y0, y1;
     help_open = 0; wipe_ask = 0;
     y0 = HELP_Y; y1 = HELP_Y + 8 * (n + 3) + 4;
     conv_invalidate((int)((ULONG)(y0 - CONV_Y0) / (ULONG)row_h), (int)((ULONG)(y1 - CONV_Y0 + row_h - 1) / (ULONG)row_h));   /* the box lies inside the conversation pane (unsigned: no __divs) */
@@ -1352,8 +1339,13 @@ int gui_pump(LONG key)
     if (key == SCR_KEY_TIMEOUT) return GUI_ACT_NONE;
     fade_phase = FADE_UP;                                                          /* a key: cursor fully on, then it fades */
     if (help_open) {                                                               /* the help swallows every key; L (or a click on its last line) asks "Alle Chats l\xF6schen?", J wipes */
-        if (wipe_ask) { help_close(); return (key == 'j' || key == 'J') ? GUI_ACT_WIPE_HISTORY : GUI_ACT_NONE; }
+        if (wipe_ask) { help_close(); return (key == 'j' || key == 'J' || key == 'y' || key == 'Y') ? GUI_ACT_WIPE_HISTORY : GUI_ACT_NONE; }
         if (key == 'l' || key == 'L') { wipe_ask = 1; help_dirty = 1; return GUI_ACT_NONE; }
+        if (key == 'e' || key == 'E' || key == 'd' || key == 'D') {                     /* language: the help stays open and shows the change */
+            int de = (key == 'd' || key == 'D');
+            if (de == lang_cur) return GUI_ACT_NONE;
+            gui_set_language(de); return GUI_ACT_LANGUAGE;
+        }
         if (key == SCR_KEY_MOUSE) {
             WORD mx, my; int by = HELP_LINE_Y(help_count() - 1);
             scr_last_mouse(&mx, &my);
@@ -1460,6 +1452,19 @@ int gui_focus(void) { return focus; }
 int gui_help_visible(void) { return help_open; }
 int gui_newchat_mode(void) { return newchat; }
 void gui_set_log(void (*fn)(const char *line)) { log_hook = fn; }
+
+/* language: every text is read from the table when it is drawn, so a switch only marks everything dirty (the
+ * conversation fully, for the date separators); the shadow buffer keeps cells that did not change from repainting */
+void gui_set_language(int de)
+{
+    int i;
+    lang_set(de);
+    for (i = 0; i < conv_rows; i++) rows_old[i].kind = 0xFF;
+    for (i = 0; i < nchats; i++) chats[i].dirty = 1;
+    hdr_dirty = list_dirty_all = conv_dirty = input_dirty = status_dirty = 1; conv_full = 1;
+    if (help_open) help_dirty = 1;
+}
+int gui_language(void) { return lang_cur; }
 
 /* cursor fade: pen P_CURSOR runs between the input box colour and white (yellow in overwrite mode) on a smoothstep
  * ramp; the cell itself is painted once (bg P_CURSOR), every step is one SetRGB4. No division but the phase clock. */
