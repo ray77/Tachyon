@@ -1,0 +1,18 @@
+Tachyon @VERSION@ (@DATE@) - WhatsApp fuer den Amiga 500, Kickstart 1.3
+========================================================================
+
+Diese Diskette installiert Tachyon auf eine Festplatte. Einfach davon booten; der Installer fragt
+nach Zielpartition, Netzwerkadapter (plipbox / A2065 / anderer SANA-II-Treiber), IP (DHCP oder fest),
+Tastaturbelegung und Uhr, kopiert seine Dateien und bittet dann um die eigene Workbench-1.3-Diskette
+(fuer Run, Wait, SetClock, ... - Commodores Dateien liegen nicht auf dieser Diskette).
+
+Voraussetzungen: Amiga 500 (68000), Kickstart 1.3, 512 KiB Chip + 2 MiB Fast-RAM, formatierte
+Festplatte/CF (DH0:), SANA-II-Netzwerkadapter mit Internetzugang, ein Telefon mit WhatsApp.
+
+Erster Start: Maus bewegen und Tasten druecken (Zufall fuer die Schluessel), dann den QR-Code auf
+dem Bildschirm mit WhatsApp am Telefon scannen: Einstellungen > Verknuepfte Geraete > Geraet
+hinzufuegen. Danach meldet sich der A500 bei jedem Start selbst an (ca. 50 s).
+Tasten: F1 Hilfe, F3 neuer Chat (Rufnummer), Tab Chatliste/Eingabe, Esc Esc beenden.
+
+Ausfuehrliche Anleitung (Uhr, Adapter, plipbox, FS-UAE, was fehlt): docs/RELEASE.md im Repository
+https://github.com/ray77/Tachyon  -  Lizenzen: LICENSES.txt

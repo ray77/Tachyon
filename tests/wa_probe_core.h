@@ -174,6 +174,10 @@ typedef struct wa_probe_io {
 int wa_probe_prepare(wa_probe_io *io); /* offline part: DRBG + 3 X25519 key pairs; 0 = io->result tells why */
 int wa_probe_run(wa_probe_io *io);     /* 1 = handshake ACCEPTED by the server; io->result tells the rest
                                           (calls wa_probe_prepare itself if the caller did not) */
+/* the DRBG behind every key: reseed it with fresh entropy (the A500's collector, docs/RNG.md) and draw bytes from it
+ * (the seed file for the next start). Both are no-ops before wa_probe_prepare instantiated it (0 returned). */
+int wa_probe_reseed(const uint8_t *entropy, uint32_t n);
+int wa_probe_random(uint8_t *out, uint32_t n);
 tls13 *wa_probe_tls(void);             /* the TLS state (diagnostics after a failure) */
 
 /* tiny formatter shared with the glue code: %s %u %d %x %c %% with optional 0-flag and width, %T = uint32_t

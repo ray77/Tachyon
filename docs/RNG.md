@@ -31,7 +31,22 @@ Ereignisse  ──rng_add()──▶  SHA-256-Pool (32 Byte, verkettet)  ──r
 * Reseed-Politik: nach jedem Pairing-Schritt, dann alle 1000 Generate-Aufrufe oder sobald ≥ 128 neue Bits gezählt sind.
 * Kosten: ein `Generate` von 32 Byte = 3 HMAC = 6 SHA-256-Blöcke ≈ 40 ms (Assembler-SHA-256). Vernachlässigbar gegenüber den Kurvenoperationen.
 
+## Der Sammler im Client (2026-11-29, `bench/wa_probe_amiga.c`)
+
+Kein Interrupt-Handler, sondern Stichproben an den Stellen, an denen der Client ohnehin aufwacht (RELEASE.md 5):
+
+| Wann | Probe (24 Byte, `entropy_sample`) | Zählung |
+|---|---|---|
+| Programmstart | CIA-A- und CIA-B-Timer A/B (je 16 Bit), TOD-Tiefbytes beider CIAs, `VPOSR`/`VHPOSR`, `JOY0DAT` (Mauszähler), DOS-Uhr (`DateStamp` Minute/Tick), Kennung | 0 Bit |
+| Seed-Datei `SYS:seed.bin` (64 Byte DRBG-Ausgabe des letzten Laufs) | in den Pool gemischt | trägt die Entropie des letzten Laufs |
+| **Erster Start ohne Seed-Datei** | je Taste/Klick und je Frame mit bewegten Mauszählern eine Probe, bis 256 Ereignisse | 1 Bit je Ereignis (konservativ) |
+| im Betrieb | jedes empfangene Paket (`io_recv`), jede Taste (`gui_tick`) | jedes 32. Ereignis seedet den DRBG des Kerns nach (`wa_probe_reseed`) |
+
+Ablauf: `rng_pool` → `rng_seed_drbg` → 64 Byte für `io->seed` (der Kern instanziiert damit seinen HMAC-DRBG) → sofort
+nach dem Stackstart und am Ende des Laufs 64 *andere* DRBG-Bytes in `SYS:seed.bin`. Die Seed-Datei enthält nie die Bytes, mit
+denen der laufende DRBG geseedet wurde. Im Probe-Modus (kein Schirm) ist die Seed-Datei Pflicht.
+
 ## Was noch fehlt
 
-* Der Sammler selbst (Input-Handler über input.device oder direkt Interrupt Level 2 auf dem A500, CIA-A-Timer als Zeitbasis) – Teil des Clients, nicht der Krypto-Bibliothek.
-* Messung auf echter Hardware: Min-Entropie-Schätzung (SP 800-90B) der Eingabe-Timings. Unter Emulation nicht aussagekräftig.
+* Messung auf echter Hardware: Min-Entropie-Schätzung (SP 800-90B) der Eingabe- und Paket-Timings. Unter Emulation nicht aussagekräftig – dort liefern Timer und Strahl dieselben Werte bei jedem Start, nur Seed-Datei und Mensch zählen.
+* Floppy-/RTC-Quellen aus der Tabelle oben sind nicht angeschlossen.

@@ -203,6 +203,26 @@ int main(int argc, char **argv)
         CHECK(gui_redraw_dirty() == 0, "the fade paints no cell row");
     }
     key(8);                                          /* backspace */
+    {   /* ---- F3: a new chat by phone number (the typed line is lost; typed again afterwards) ---- */
+        char num[64];
+        key(SCR_KEY_RAW | 0x52);                     /* F3 */
+        CHECK(gui_newchat_mode() && gui_input_length() == 0, "F3: number mode, input cleared (%d chars)", gui_input_length());
+        gui_redraw_dirty();
+        CHECK(row_has(23, 225, 55, "Neuer Chat: Rufnummer"), "F3 placeholder in the input line: '%s'", row_text(23, 225, 55));
+        CHECK(row_has(40, 247, 33, "Neuer Chat: Nummer"), "F3 status hint: '%s'", row_text(40, 247, 33));
+        type_text("+49 17");
+        act = key(13);
+        CHECK(act == GUI_ACT_NONE && gui_newchat_mode(), "Return with 4 digits: too short, still in number mode (act %d)", act);
+        type_text("0 123 4567");
+        act = key(13);
+        CHECK(act == GUI_ACT_NEW_CHAT && !gui_newchat_mode(), "Return with a full number: GUI_ACT_NEW_CHAT (act %d)", act);
+        gui_take_outgoing(num, sizeof num);
+        CHECK(strcmp(num, "491701234567") == 0, "digits only, no +: '%s'", num);
+        key(SCR_KEY_RAW | 0x52); type_text("12345678"); key(27);
+        CHECK(!gui_newchat_mode() && gui_input_length() == 0, "Esc leaves the number mode");
+        shot("newchat");
+        type_text("Gr\xFC\xDF" "e vom 68000-Amiga");          /* the line the test typed before, back in the input */
+    }
     key(SCR_KEY_RAW | 0x51);                         /* F2: overwrite */
     gui_fade_tick(2100); CHECK(scr_host_pen(12) == 0xED5, "overwrite mode: the cursor fades to yellow (pen 12 = %03X)", scr_host_pen(12));
     skey(SCR_KEY_RAW | SCR_KEY_LEFT);                /* home */
@@ -434,7 +454,7 @@ int main(int argc, char **argv)
 
     /* ---- help: the "Alle Chats l\xF6schen" button (L or a click), the J/N question, GUI_ACT_WIPE_HISTORY, gui_clear_all ---- */
     {
-        int act, by = 32 + 2 + 8 * (10 + 2);                               /* HELP_LINE_Y of the 11th help line (index 10) */
+        int act, by = 32 + 2 + 8 * (11 + 2);                               /* HELP_LINE_Y of the 12th help line (index 11), the button */
         key(SCR_KEY_RAW | 0x50); gui_redraw_dirty();
         CHECK(gui_help_visible() && row_has(23, by, 55, "Alle Chats l\xF6schen"), "wipe button is the last help line: '%s'", row_text(23, by, 55));
         act = key('l'); gui_redraw_dirty();

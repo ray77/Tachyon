@@ -401,7 +401,7 @@ build/amiga/wa_probe.s: $(PROBE_UNITY) $(CRYPTO_SRC) $(PROBE_CORE) $(PROBE_PROTO
 	@mkdir -p build/amiga
 	$(VC) $(VCFLAGS) $(PROBE_INC) $(PROBE_UNITY) -o=$@
 
-build/amiga/wa_probe: bench/amiga/startup_probe.s build/amiga/wa_probe.s crypto/m68k/fe16.s crypto/m68k/sha256.s crypto/m68k/aes.s crypto/m68k/mont.s
+build/amiga/wa_probe: bench/amiga/startup_probe.s build/amiga/wa_probe.s crypto/m68k/fe16.s crypto/m68k/sha256.s crypto/m68k/aes.s crypto/m68k/mont.s bench/amiga/vbtick.s
 	$(VASM) $(VASMFLAGS) -o $@ $<
 
 amiga-probe: build/amiga/wa_probe
@@ -464,6 +464,36 @@ build/amiga/sana2_probe: bench/amiga/startup.s build/amiga/sana2_probe.s
 	$(VASM) $(VASMFLAGS) -o $@ build/amiga/startup_sana2_probe.s
 
 sana2-probe: build/amiga/sana2_probe
+
+# the installer of the release disk (tools/amiga/install.c, docs/RELEASE.md): a CON: dialogue, copies our files and the
+# user's Workbench 1.3 commands onto the hard disk, writes S:thewire13.conf and S:Startup-Sequence
+build/amiga/install.s: tools/amiga/install.c
+	@mkdir -p build/amiga
+	$(VC) $(VCFLAGS) $< -o=$@
+
+build/amiga/install: bench/amiga/startup.s build/amiga/install.s
+	sed 's#build/amiga/x25519bench.s#build/amiga/install.s#' bench/amiga/startup.s > build/amiga/startup_install.s
+	$(VASM) $(VASMFLAGS) -o $@ build/amiga/startup_install.s
+
+# WaitReady (tools/amiga/waitready.c): StartTachyon's wait for the client's Tachyon:ready marker before the stack starts
+build/amiga/waitready.s: tools/amiga/waitready.c
+	@mkdir -p build/amiga
+	$(VC) $(VCFLAGS) $< -o=$@
+
+build/amiga/waitready: bench/amiga/startup.s build/amiga/waitready.s
+	sed 's#build/amiga/x25519bench.s#build/amiga/waitready.s#' bench/amiga/startup.s > build/amiga/startup_waitready.s
+	$(VASM) $(VASMFLAGS) -o $@ build/amiga/startup_waitready.s
+
+# the release: build/release/tachyon-install.adf (tools/mk-release.sh) with the client, the installer, TheWire13's
+# redistributable files (fetched from Aminet when build/thewire13 is missing) and LICENSES.txt; nothing of Commodore's
+.PHONY: release release-test
+release: build/amiga/wa_probe build/amiga/utility.library build/amiga/a2065fix.device build/amiga/sana2_hold build/amiga/install build/amiga/waitready
+	tools/mk-release.sh
+
+# installs the ADF onto an empty HDF in FS-UAE (answers from tools/release/test.answers, Workbench 1.3 in DF1, Extras in
+# DF2), then boots the HDF and checks stack, clock and client (network: slirp, no WhatsApp login)
+release-test: release
+	tools/test-release.sh
 
 # holder: configures the interface with its ROM address and keeps the device open (NET_HOLD=1 in the run script)
 build/amiga/sana2_hold.s: tools/amiga/sana2_hold.c

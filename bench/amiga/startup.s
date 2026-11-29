@@ -6,7 +6,11 @@
 	section	text,code
 
 	xref	_main
+	xdef	_cmdline
+	xdef	_cmdlen
 _start:
+	move.l	a0,_cmdline		; the CLI command line (A0/D0 at entry) for programs that take arguments
+	move.l	d0,_cmdlen
 	movem.l	d2-d7/a2-a6,-(sp)
 	move.l	sp,oldsp		; the CLI stack is only 4000 bytes under Kickstart 1.3
 	lea	stack_top,sp		; so run main() on our own 64 KiB stack (BSS, Fast RAM)
@@ -17,6 +21,8 @@ _start:
 
 	section	bss,bss
 oldsp:		ds.l	1
+_cmdline:	ds.l	1
+_cmdlen:	ds.l	1
 stack_bottom:	ds.b	65536
 stack_top:
 	section	text,code

@@ -39,6 +39,8 @@
 #define GUI_ACT_SWITCH 3            /* the user selected another chat (gui_action_chat()) */
 #define GUI_ACT_WIPE_HISTORY 4      /* the user confirmed "Alle Chats l\xF6schen" in the help (L, then J): the caller wipes its
                                      * chat and message files (names stay) and calls gui_clear_all() */
+#define GUI_ACT_NEW_CHAT 5          /* F3, a phone number typed, Return: gui_take_outgoing hands over the digits (country code
+                                     * first, no +, at least 6); the caller opens or creates the chat and selects it */
 
 /* text/scroll paths (gui_set_text_mode / gui_set_scroll_mode), measured in the demo */
 #define GUI_TEXT_FAST   1           /* own renderer into the planes (ui/ftext.c) */
@@ -84,6 +86,7 @@ int   gui_take_outgoing(char *utf8, int cap);               /* composed text as 
 int   gui_input_length(void);                               /* characters in the input line */
 int   gui_focus(void);                                      /* 0 chat list, 1 input line */
 int   gui_help_visible(void);
+int   gui_newchat_mode(void);                               /* 1 while the input line takes a phone number (F3) */
 /* forgets every chat and message (arena and text ring reset), closes the help, focus on the (empty) list; the
  * list and the conversation are repainted on the next redraw. The caller starts over with gui_add_chat. */
 void  gui_clear_all(void);

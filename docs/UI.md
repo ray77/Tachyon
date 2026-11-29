@@ -229,6 +229,7 @@ Das Glue führt den Store aus `proto/store.c` (docs/STORE.md): beim Start, direk
 | Links / Rechts | Cursor; mit Shift: Zeilenanfang / -ende (kein Home/End auf dem A500); auch Ctrl-A / Ctrl-E |
 | Backspace, Del | Zeichen vor bzw. unter dem Cursor löschen; Ctrl-K löscht bis zum Ende |
 | F2 | Einfügen ↔ Überschreiben |
+| F3 | Neuer Chat: die Eingabezeile nimmt eine Rufnummer (Platzhalter „Neuer Chat: Rufnummer mit Landesvorwahl“, Marke `N`, Statuszeile „Neuer Chat: Nummer, Return. Esc“); Return mit ≥ 6 Ziffern → `GUI_ACT_NEW_CHAT`, `gui_take_outgoing` liefert nur die Ziffern (`+`, Leerzeichen, führende Nullen entfernt); Esc oder F3 verlässt den Modus (2026-11-29, RELEASE.md 7) |
 | Esc | Eingabe löschen; bei leerer Eingabe zweimal hintereinander: `GUI_ACT_QUIT` |
 | Amiga+Q | `GUI_ACT_QUIT` (Qualifier über `scr_last_qualifier`) |
 | F1, Help | Hilfe ein/aus |

@@ -9,7 +9,8 @@
 # user's own ADF), TheWire13's C:/LIBS: files, the Aminet a2065.device in DEVS:Networks (both unpacked
 # under build/ by hand, see docs/NETWORK.md), a generated S:thewire13.conf for slirp and a Startup-Sequence
 # that starts the stack in the background, waits, runs the program and ends the CLI. Inputs for the probe:
-# SYS:seed.bin (64 bytes from /dev/urandom), SYS:now.txt (UTC time), SYS:waip.txt (dig), SYS:gap.txt (GAP).
+# SYS:seed.bin (64 bytes from /dev/urandom; the installed client keeps its own, docs/RNG.md), SYS:now.txt (UTC time;
+# installed: mini_ntp), SYS:waip.txt (dig), SYS:gap.txt (GAP), SYS:probe.txt when PAIR=0 (the binary defaults to the chat client).
 # The program must create SYS:result.txt and finally SYS:done. The stack's console output lands in
 # SYS:stack.log.
 set -eu
@@ -43,7 +44,7 @@ done
 rm -rf "$WORK"; mkdir -p "$DH0/S" "$DH0/C" "$DH0/Libs" "$DH0/Devs/Networks"
 cp "$EXE" "$DH0/test"
 # C: commands from the user's Workbench 1.3 disk (Kickstart 1.3 has none in ROM)
-for c in Run Wait Stack Echo ChangeTaskPri Avail; do "$XDFTOOL" "$WBADF" read "c/$c" "$DH0/C/$c" >/dev/null; done
+for c in Run Wait Stack Echo ChangeTaskPri Avail Assign; do "$XDFTOOL" "$WBADF" read "c/$c" "$DH0/C/$c" >/dev/null; done
 # keyboard layout: System/SetMap (boot disk) + Devs/Keymaps/<KEYMAP> (Extras disk); without them the GUI sees the US layout
 SETMAP_LINE=""
 if [ -n "$KEYMAP" ]; then
@@ -116,7 +117,9 @@ rm -f "$DH0/tachyon.next"
 PAIR_SESSIONS=${PAIR_SESSIONS:-$ROOT/build/tachyon-a500.sessions}       # Signal sessions (docs/SIGNAL.md), copied both ways
 STORE_CHATS=${STORE_CHATS:-$ROOT/build/tachyon-a500.chats}              # the local history (docs/STORE.md): chats + message log, copied both ways
 STORE_MSGS=${STORE_MSGS:-$ROOT/build/tachyon-a500.msgs}                 # (live run 21: rm -rf "$WORK" above had erased them at every start)
-if [ "$PAIR" = 1 ]; then printf 'pair\n' > "$DH0/pair.txt"; [ -f "$PAIR_CREDS" ] && cp "$PAIR_CREDS" "$DH0/tachyon.creds"; [ -f "$PAIR_PREKEYS" ] && cp "$PAIR_PREKEYS" "$DH0/tachyon.prekeys"; [ -f "$PAIR_NEXT" ] && cp "$PAIR_NEXT" "$DH0/tachyon.next"; [ -f "$PAIR_SESSIONS" ] && cp "$PAIR_SESSIONS" "$DH0/tachyon.sessions"; fi
+# the client is the default mode of the binary; PAIR=0 asks for the bare connection probe with SYS:probe.txt
+if [ "$PAIR" != 1 ]; then printf 'probe\n' > "$DH0/probe.txt"; fi
+if [ "$PAIR" = 1 ]; then [ -f "$PAIR_CREDS" ] && cp "$PAIR_CREDS" "$DH0/tachyon.creds"; [ -f "$PAIR_PREKEYS" ] && cp "$PAIR_PREKEYS" "$DH0/tachyon.prekeys"; [ -f "$PAIR_NEXT" ] && cp "$PAIR_NEXT" "$DH0/tachyon.next"; [ -f "$PAIR_SESSIONS" ] && cp "$PAIR_SESSIONS" "$DH0/tachyon.sessions"; fi
 [ -f "$STORE_CHATS" ] && cp "$STORE_CHATS" "$DH0/tachyon.chats"; [ -f "$STORE_MSGS" ] && cp "$STORE_MSGS" "$DH0/tachyon.msgs"
 # the interim chat (make run-chat): CHAT_TO = the peer's number (digits, device 0 = the phone), CHAT_SEND = one text sent
 # after <active/>, CHAT_LINGER = seconds online; lines typed in the emulated console window are sent too
@@ -127,10 +130,10 @@ if [ -n "${CHAT_TO:-}" ]; then printf '%s\n%s\n%s\n' "$CHAT_TO" "${CHAT_SEND:-}"
 # (12 x 40 KiB by default, no config key) from the memory that is left: with the stack first, Fast RAM is gone
 # (Avail: 464 bytes) and a 400 KiB program cannot load. NET_ORDER=stack-first restores the old order.
 NET_ORDER=${NET_ORDER:-probe-first}
-if [ "${NET_NOSTACK:-0}" = 1 ]; then printf 'stack %s\ntest\n' "$NET_STACK" > "$DH0/S/Startup-Sequence"   # driver tests without the stack
+if [ "${NET_NOSTACK:-0}" = 1 ]; then printf 'stack %s\nassign Tachyon: SYS:\ntest\n' "$NET_STACK" > "$DH0/S/Startup-Sequence"   # driver tests without the stack
 elif [ "$NET_ORDER" = probe-first ]; then
-  printf "stack %s\n${SETMAP_LINE}echo \"Tachyon: Probe startet (eigenes Fenster), danach der TCP/IP-Stack TheWire13 - bitte warten\"\n${HOLD_LINE}run >NIL: test\nwait 2\nrun >NIL: C:TheWire13 >SYS:stack.log\nwait %s\navail >SYS:avail.txt\n" "$NET_STACK" "$NET_WAIT" > "$DH0/S/Startup-Sequence"
-else printf "stack %s\n${SETMAP_LINE}echo \"Tachyon: TCP/IP-Stack TheWire13 startet, die Probe folgt in %s s - bitte warten\"\n${HOLD_LINE}run >NIL: C:TheWire13 >SYS:stack.log\nwait %s\navail >SYS:avail.txt\ntest\navail >SYS:avail2.txt\n" "$NET_STACK" "$NET_WAIT" "$NET_WAIT" > "$DH0/S/Startup-Sequence"; fi
+  printf "stack %s\nassign Tachyon: SYS:\n${SETMAP_LINE}echo \"Tachyon: Probe startet (eigenes Fenster), danach der TCP/IP-Stack TheWire13 - bitte warten\"\n${HOLD_LINE}run >NIL: test\nwait 2\nrun >NIL: C:TheWire13 >SYS:stack.log\nwait %s\navail >SYS:avail.txt\n" "$NET_STACK" "$NET_WAIT" > "$DH0/S/Startup-Sequence"
+else printf "stack %s\nassign Tachyon: SYS:\n${SETMAP_LINE}echo \"Tachyon: TCP/IP-Stack TheWire13 startet, die Probe folgt in %s s - bitte warten\"\n${HOLD_LINE}run >NIL: C:TheWire13 >SYS:stack.log\nwait %s\navail >SYS:avail.txt\ntest\navail >SYS:avail2.txt\n" "$NET_STACK" "$NET_WAIT" "$NET_WAIT" > "$DH0/S/Startup-Sequence"; fi
 
 # SIGPIPE ignored, inherited by fs-uae across exec: three live runs ended with fs-uae killed hard on a transmit right
 # after a long inbound stall (log cut mid-line, no crash report) - the pattern of slirp writing to a host socket the

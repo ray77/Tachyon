@@ -180,11 +180,11 @@ Zwei Umläufe, dann ARP, DNS (1,58 s), TCP-Connect (0,84 s) und `handshake ACCEP
 - Speicher: mit 1 MiB Fast müssen sich TheWire13 und Client 1 MiB Fast + 512 KiB Chip teilen, der Client bleibt unter ≈ 400 KiB und muss vor dem Stack starten. Deshalb setzt der Netz-Client 2 MiB Fast voraus (Abschnitt 6); ein Pool-Schlüssel beim Autor bliebe wünschenswert.
 - Rückmeldung an den TheWire13-Autor (aminet@jaehne.tk): `S2_CONFIGINTERFACE` sollte die Default-Adresse aus `S2_GETSTATIONADDRESS`/`ios2_DstAddr` verwenden (wie AmiTCP), dann entfällt `a2065fix.device`.
 - `tx_mss=512` (TheWire13-Default `tx_buffer=512`): TLS-Records von 16 KiB gehen in 32 Segmenten – für den Handshake egal, für Medien später relevant.
-- Entropiesammler und Seed-Datei (docs/RNG.md) statt `SYS:seed.bin`.
-- Zeit per SNTP über den Adapter (ein UDP-Datagramm; braucht `sendto`/`recvfrom` im Adapter) oder `mini_ntp` in der Startup-Sequence.
+- ~~Entropiesammler und Seed-Datei~~ – seit 2026-11-29 im Client (RNG.md, RELEASE.md 5).
+- ~~Zeit per `mini_ntp` in der Startup-Sequence~~ – seit 2026-11-29 (RELEASE.md 4; der Client wartet nach dem Stackstart bis 20 s auf die Uhr).
 - Zertifikatscache persistent in `ENVARC:` (heute nur im Speicher der Probe).
 - Nicht blockierender `connect` mit Timeout (heute blockierend; TheWire13 meldet EINPROGRESS, `WaitSelect` auf Schreibbereitschaft).
-- Echte Hardware: SANA-II-Treiber der tatsächlichen Karte in `S:thewire13.conf` eintragen, sonst keine Codeänderung.
+- Echte Hardware: SANA-II-Treiber der tatsächlichen Karte in `S:thewire13.conf` eintragen, sonst keine Codeänderung. Der Installer der Release-Diskette tut das (RELEASE.md 6: plipbox13-Treiber liegt bei, braucht keinen `a2065fix`-Wrapper, weil sein `S2_CONFIGINTERFACE` jede Adresse übernimmt).
 
 ## 6. Speicherausbau: 1 MiB gegen 2 MiB Fast (2026-11-27)
 

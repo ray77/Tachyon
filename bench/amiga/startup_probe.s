@@ -47,6 +47,7 @@ __divu:
 	include	"crypto/m68k/sha256.s"
 	include	"crypto/m68k/aes.s"
 	include	"crypto/m68k/mont.s"
+	include	"bench/amiga/vbtick.s"
 
 ; --- generated C modules -------------------------------------------------
 	include	"build/amiga/wa_probe.s"

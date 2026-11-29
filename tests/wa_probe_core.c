@@ -334,6 +334,9 @@ static int connection_keys(void)
     return 1;
 }
 
+int wa_probe_reseed(const uint8_t *entropy, uint32_t n) { if (!rng.instantiated || !entropy || n < 16) return 0; drbg_reseed(&rng, entropy, n); return 1; }
+int wa_probe_random(uint8_t *out, uint32_t n) { return rng.instantiated ? drbg_generate(&rng, out, n) : 0; }
+
 int wa_probe_prepare(wa_probe_io *pio)
 {
     io = pio; t_start = io->now_ms(); prepared = 0;

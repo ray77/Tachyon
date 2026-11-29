@@ -6,9 +6,18 @@
  * stack (TheWire13) drives. Everything is logged with DateStamp timestamps to the console and
  * SYS:result.txt; SYS:done is created last for the host script. Freestanding: no C library.
  *
- * Inputs on SYS: (written by tools/run-fsuae-net.sh):
- *   seed.bin   64 bytes of entropy for the DRBG (the emulated A500 has no entropy source, docs/RNG.md)
- *   now.txt    "YYYYMMDDHHMMSSZ" for the certificate validity check, used when the Amiga clock is in 1978
+ * Files in the client's directory - the assign Tachyon: when it exists (an installed disk: DH0:Tachyon, docs/RELEASE.md),
+ * else SYS: (tools/run-fsuae-net.sh writes them for the emulated runs; on an installed system only the files the client
+ * writes itself exist):
+ *   seed.bin   the seed file (docs/RNG.md): 64 bytes mixed into the entropy pool at start, rewritten with fresh DRBG
+ *              output at the end of every run. Without it the client collects entropy from the user first (mouse and
+ *              key timings against the CIA timers and the beam, 256 events) - on the host-driven runs the script
+ *              writes 64 bytes of /dev/urandom here. Network timing reseeds the DRBG while online.
+ *   now.txt    "YYYYMMDDHHMMSSZ" for the certificate validity check, used when the Amiga clock is in 1978 and no
+ *              mini_ntp sets it (the installed Startup-Sequence runs mini_ntp after the stack; the client waits for it)
+ *   probe.txt  present: the plain connection probe (handshake, first frame, close) instead of the chat client
+ *   offline.txt  present: stop before the DNS lookup (screen, entropy, stack and clock are exercised, no connection):
+ *              the release test boots the installed disk this way without touching WhatsApp (tools/test-release.sh)
  *   waip.txt   dotted address of web.whatsapp.com, fallback when the stack's DNS fails
  *   gap.txt    seconds of X25519 ladders between ServerHello and ClientFinish (default 0: the real
  *              Noise computation on the 68000 already takes 25-40 s)
@@ -17,12 +26,12 @@
  *   chat.txt   present (with pair.txt): the interim chat (docs/SIGNAL.md). Line 1: the peer's number (JID user, digits; the
  *              phone is device 0), line 2: a text to send once after <active/> (may be empty), line 3: seconds to stay
  *              online (default 180). Typed lines in the console window go to the peer; incoming texts are printed.
- *              Sessions live in SYS:tachyon.sessions (written as .tmp, then renamed).
+ *              Sessions live in tachyon.sessions (written as .tmp, then renamed).
  *   pair.txt   present: pairing / login mode (docs/PROTOCOL.md 11) instead of the plain probe; the chat interface (ui/gui.c,
  *              docs/UI.md "Client-Oberfläche") takes the screen for the whole run: chat list, conversation, status line with
  *              the connection state, typed lines go to the selected chat, incoming texts and acks appear as they arrive.
  *              The credentials record
- *              SYS:tachyon.creds (proto/creds.c) is loaded when present (paired -> login, else the stored identity
+ *              tachyon.creds (proto/creds.c) is loaded when present (paired -> login, else the stored identity
  *              pairs); without it a new identity is generated. The QR codes are drawn on the client screen
  *              (ui/screen.c, 8x4 or 6x3 pixels per module) with a countdown; the record is written as soon as the
  *              pairing is complete and again after the run.
@@ -32,6 +41,8 @@
 #include <exec/types.h>
 #include <exec/execbase.h>
 #include <exec/memory.h>
+#include <exec/interrupts.h>
+#include <hardware/intbits.h>
 #include <dos/dos.h>
 #include <dos/dosextens.h>
 #include <proto/exec.h>
@@ -54,12 +65,14 @@ struct DosLibrary *DOSBase;
 static BPTR con, logfile, owncon;    /* owncon: our CON: window when stdout is not a console (run >NIL: in the Startup-Sequence) */
 static bsdsock_io net;
 static ULONG tick0;
+#define STACK_RESERVE (128UL * 1024UL)   /* held while TheWire13 starts, freed when it answers (see Tachyon:ready below) */
+static APTR stack_reserve;
 static ULONG wa_addr;
 static char aline[300];
 
 static int str_len(const char *s) { int n = 0; while (s[n]) n++; return n; }
 static int gui_on;                           /* below: the chat interface owns the screen */
-/* With the GUI up, log lines are collected and written in one go: every Write() to SYS: costs the 68000 about 0.2 s
+/* With the GUI up, log lines are collected and written in one go: every Write() to  costs the 68000 about 0.2 s
  * (live run 14: three lines per received message), so the buffer is flushed when a receive slice ends empty, every
  * 2 s while the CPU computes (progress_tick), when it is full, and in finish(). At most 1 KB is lost in a crash. */
 static char logbuf[1024]; static int logbuf_n;
@@ -84,14 +97,27 @@ static void out(const char *s)
     logbuf_n += n;
 }
 
-/* 1/50 s ticks since midnight of day 0, milliseconds since program start */
-static ULONG ticks_now(void)
+/* Elapsed time is counted in vertical blanks by our own interrupt server (bench/amiga/vbtick.s: 50 Hz PAL, 60 Hz
+ * NTSC), NOT read from DateStamp: the DOS clock jumps when mini_ntp or setclock sets it while the client runs (from
+ * 1978 to today on an A500 without battery clock, or by an hour in the release test), and every timeout and log
+ * timestamp jumped with it (seen: "+4291404.81s" after mini_ntp set UTC). The CIA TOD counters are no alternative:
+ * CIA-A TOD stood still in FS-UAE (the client hung on its first timeout). */
+#define REG8(a)  (*(volatile UBYTE *)(a))
+extern void vb_server(void);
+static volatile ULONG vb_ticks; static struct Interrupt vb_int; static int vb_added;
+static void vb_start(void)
 {
-    struct DateStamp ds;
-    DateStamp(&ds);
-    return (ULONG)ds.ds_Days * (24UL * 60UL * 60UL * 50UL) + (ULONG)ds.ds_Minute * (60UL * 50UL) + (ULONG)ds.ds_Tick;
+    vb_int.is_Node.ln_Type = NT_INTERRUPT; vb_int.is_Node.ln_Pri = -60; vb_int.is_Node.ln_Name = (char *)"Tachyon ticks";
+    vb_int.is_Data = (APTR)&vb_ticks; vb_int.is_Code = vb_server;
+    AddIntServer(INTB_VERTB, &vb_int); vb_added = 1;
 }
-static uint32_t now_ms(void) { return (ticks_now() - tick0) * 20; }
+static void vb_stop(void) { if (vb_added) { RemIntServer(INTB_VERTB, &vb_int); vb_added = 0; } }
+static ULONG ticks_now(void) { return vb_ticks; }
+static uint32_t now_ms(void)
+{
+    ULONG t = ticks_now() - tick0, hz = ((struct ExecBase *)SysBase)->VBlankFrequency; if (hz < 50 || hz > 60) hz = 50;
+    return (t / hz) * 1000UL + (t % hz) * 1000UL / hz;
+}
 
 /* progress while the 68000 computes (identity 18 s, TLS 32 s, Noise 41 s, pair-success verify + sign 19 s): the
  * CRYPTO_YIELD hook prints a dot every 2 s on the console (not into the log file) and, with the screen open, in its
@@ -139,6 +165,26 @@ static LONG read_file(const char *name, uint8_t *buf, LONG cap)
     return n;
 }
 
+/* the client's directory: the assign Tachyon: (StartTachyon on an installed disk, docs/RELEASE.md), else  (the host-driven
+ * runs boot with the files on DH0:; vamos). Decided once at start without a DOS requester; TP() builds a path (4 rotating buffers,
+ * so two paths may be live in one call, e.g. Rename). */
+static const char *tdir = "SYS:";
+static const char *TP(const char *name)
+{
+    static char bufs[4][64]; static int next; char *b = bufs[next++ & 3]; int i = 0, k;
+    for (k = 0; tdir[k] && i < 63; k++) b[i++] = tdir[k];
+    for (k = 0; name[k] && i < 63; k++) b[i++] = name[k];
+    b[i] = 0;
+    return b;
+}
+static void tdir_detect(void)
+{
+    struct Process *me = (struct Process *)FindTask(0); APTR old = me->pr_WindowPtr; BPTR l;
+    me->pr_WindowPtr = (APTR)-1;                                      /* no "Please insert volume Tachyon" requester */
+    if ((l = Lock((STRPTR)"Tachyon:", SHARED_LOCK)) != 0) { UnLock(l); tdir = "Tachyon:"; }
+    me->pr_WindowPtr = old;
+}
+
 /* DateStamp days (since 1978-01-01) -> "YYYYMMDDHHMMSSZ"; 1 if the year is plausible for a live certificate check */
 static int clock_string(char *s)
 {
@@ -158,6 +204,40 @@ static int clock_string(char *s)
 static wa_creds creds; static int pair_mode; static wa_prekeys prekeys; static wa_nextkeys nextkeys;
 static sig_store *sessions; static uint8_t *sessions_rec;      /* Chip RAM (chip_alloc), the record buffer serves reading and writing */
 static char chat_peer[32], chat_text[200];
+
+/* ---- entropy (docs/RNG.md): a SHA-256 pool fed with the seed file, the timers of both CIAs, the beam position, the
+ * mouse counters and the DOS clock at every event (keys, received packets, polls); the DRBG is instantiated from it
+ * and reseeded while online. Emulation is deterministic - only the seed file and the user's timings count there. */
+static rng_pool pool; static uint32_t pool_events, pool_net_samples, pool_reseeds; static int have_seed_file;
+#define REG16(a) (*(volatile UWORD *)(a))
+static void entropy_sample(uint32_t tag)
+{
+    uint8_t s[24]; struct DateStamp ds;
+    DateStamp(&ds);
+    s[0] = REG8(0xBFE401); s[1] = REG8(0xBFE501); s[2] = REG8(0xBFE601); s[3] = REG8(0xBFE701);   /* CIA-A timers A/B */
+    s[4] = REG8(0xBFD400); s[5] = REG8(0xBFD500); s[6] = REG8(0xBFD600); s[7] = REG8(0xBFD700);   /* CIA-B timers A/B */
+    s[8] = REG8(0xBFE801); s[9] = REG8(0xBFD800);                                                  /* TOD low bytes (50 Hz / HSync) */
+    { UWORD v = REG16(0xDFF004), h = REG16(0xDFF006), j = REG16(0xDFF00A);                       /* VPOSR, VHPOSR, JOY0DAT (mouse) */
+      s[10] = (uint8_t)(v >> 8); s[11] = (uint8_t)v; s[12] = (uint8_t)(h >> 8); s[13] = (uint8_t)h; s[14] = (uint8_t)(j >> 8); s[15] = (uint8_t)j; }
+    s[16] = (uint8_t)(ds.ds_Tick >> 8); s[17] = (uint8_t)ds.ds_Tick; s[18] = (uint8_t)(ds.ds_Minute >> 8); s[19] = (uint8_t)ds.ds_Minute;
+    s[20] = (uint8_t)(tag >> 24); s[21] = (uint8_t)(tag >> 16); s[22] = (uint8_t)(tag >> 8); s[23] = (uint8_t)tag;
+    rng_add(&pool, s, sizeof s);
+}
+/* a packet or key event while online: every 32nd sample reseeds the core's DRBG from the pool */
+static void entropy_event(uint32_t tag)
+{
+    entropy_sample(tag); pool_events++;
+    if (pool_events % 32 == 0 && wa_probe_reseed(pool.pool, 32)) pool_reseeds++;
+}
+static void write_seed_file(const char *why)
+{
+    uint8_t seed[64]; BPTR f; char l[96];
+    if (!wa_probe_random(seed, 64)) return;
+    f = Open((STRPTR)TP("seed.bin"), MODE_NEWFILE);
+    if (!f) { log_line(0, "rng: cannot write seed.bin"); return; }
+    Write(f, seed, 64); Close(f);
+    wa_fmt(l, sizeof l, "rng: seed file seed.bin written (%s; %u events, %u reseeds)", why, pool_events, pool_reseeds); log_line(0, l);
+}
 
 /* the big buffers (receive buffers of the core, session store and record) live in Chip RAM: Fast RAM is the scarce
  * one on a 2 MiB machine (the stack, the code and the static data of the probe fill it), Chip has ~300 KB to spare and
@@ -180,13 +260,13 @@ static void write_sessions(void *ctx)
 {
     uint32_t n; BPTR f; (void)ctx;
     if (!sessions || !(n = sig_store_write(sessions_rec, SIG_STORE_MAX_SIZE, sessions))) return;
-    f = Open((STRPTR)"SYS:tachyon.sessions.tmp", MODE_NEWFILE);
-    if (!f) { log_line(0, "sessions: cannot write SYS:tachyon.sessions.tmp"); return; }
+    f = Open((STRPTR)TP("tachyon.sessions.tmp"), MODE_NEWFILE);
+    if (!f) { log_line(0, "sessions: cannot write tachyon.sessions.tmp"); return; }
     if (Write(f, sessions_rec, n) != (LONG)n) { Close(f); log_line(0, "sessions: short write"); return; }
     Close(f);
-    DeleteFile((STRPTR)"SYS:tachyon.sessions");
-    if (!Rename((STRPTR)"SYS:tachyon.sessions.tmp", (STRPTR)"SYS:tachyon.sessions")) log_line(0, "sessions: rename failed");
-    else logf1("sessions: SYS:tachyon.sessions written (%s%u sessions)", "", sessions->n);
+    DeleteFile((STRPTR)TP("tachyon.sessions"));
+    if (!Rename((STRPTR)TP("tachyon.sessions.tmp"), (STRPTR)TP("tachyon.sessions"))) log_line(0, "sessions: rename failed");
+    else logf1("sessions: tachyon.sessions written (%s%u sessions)", "", sessions->n);
 }
 /* a typed line from the console window, without blocking (CON: hands over whole lines) */
 static int chat_input(void *ctx, char *line, uint32_t cap)
@@ -213,7 +293,7 @@ static void chat_recv(void *ctx, const char *from, const char *text)
 static UBYTE *gui_arena; static int gui_arena_chip;                 /* Fast RAM when the stack left enough, else Chip */
 static ULONG fast_before_gui, fast_after_gui;
 static char self_jid[GUI_JID_MAX];                                   /* "<own number>@s.whatsapp.net": the self chat */
-static const char *host_now = "";                                     /* SYS:now.txt when the Amiga clock is unset (main sets it) */
+static const char *host_now = "";                                     /* now.txt when the Amiga clock is unset (main sets it) */
 static uint32_t unix_base, unix_base_ms;                             /* the server's clock (t attributes) anchored to now_ms */
 static int gui_in, gui_quit;                                         /* reentrancy guard; Esc Esc / Amiga-Q seen */
 static uint32_t gui_ticks, gui_tick_sum, gui_tick_max, gui_sec_last, gui_slow_ticks;
@@ -230,7 +310,7 @@ static int str_eq(const char *a, const char *b) { while (*a && *a == *b) { a++; 
 static void scpy(char *d, const char *s, uint32_t cap) { uint32_t i = 0; while (s[i] && i + 1 < cap) { d[i] = s[i]; i++; } d[i] = 0; }
 
 /* seconds since 1970: the server's clock once a stanza carried t=, before that the Amiga clock (DateStamp) when it is
- * set, else the host time from SYS:now.txt ("YYYYMMDDHHMMSSZ", anchored at program start by gui_start) */
+ * set, else the host time from now.txt ("YYYYMMDDHHMMSSZ", anchored at program start by gui_start) */
 static uint32_t now_unix(void)
 {
     struct DateStamp ds;
@@ -249,13 +329,13 @@ static uint32_t clockstr_to_unix(const char *s)                      /* days fro
     return (era * 146097 + doe - 719468) * 86400UL + dig(s + 8, 2) * 3600UL + dig(s + 10, 2) * 60UL + dig(s + 12, 2);
 }
 static int is_self(const char *user, int lid) { return str_eq(user, creds.jid_user) || (lid && creds.lid_user[0] && str_eq(user, creds.lid_user)); }
-/* ---- the local store (docs/STORE.md): SYS:tachyon.chats + SYS:tachyon.msgs hold the chats, names and the last lines
+/* ---- the local store (docs/STORE.md): tachyon.chats + tachyon.msgs hold the chats, names and the last lines
  * this device saw. Loaded at start into the chat list (before the login), fed from chat_for / on_text / the send path /
  * on_ack, flushed in the idle receive slice and in finish. The 11.8 KB store struct lives in Chip RAM (model only). */
 static store *st; static int store_on;
 static signed char gui2store[GUI_MAX_CHATS];                             /* GUI chat -> store chat, -1 = none */
 #define ST_SCRATCH 2048                                                  /* store_load_tail's read buffer (Chip, Fast is the scarce one) */
-static const char *st_fname(int file) { return file == STORE_FILE_CHATS ? "SYS:tachyon.chats" : "SYS:tachyon.msgs"; }
+static const char *st_fname(int file) { return file == STORE_FILE_CHATS ? TP("tachyon.chats") : TP("tachyon.msgs"); }
 static int32_t st_size(void *ctx, int file)
 {
     BPTR f = Open((STRPTR)st_fname(file), MODE_OLDFILE); LONG n; (void)ctx;
@@ -281,7 +361,7 @@ static int st_append(void *ctx, int file, const void *buf, uint32_t n)
 }
 static int st_replace(void *ctx, int file, const void *buf, uint32_t n)
 {
-    const char *tmp = file == STORE_FILE_CHATS ? "SYS:tachyon.chats.tmp" : "SYS:tachyon.msgs.tmp";
+    const char *tmp = file == STORE_FILE_CHATS ? TP("tachyon.chats.tmp") : TP("tachyon.msgs.tmp");
     BPTR f = Open((STRPTR)tmp, MODE_NEWFILE); LONG w; (void)ctx;
     if (!f) return -1;
     w = Write(f, (APTR)buf, (LONG)n); Close(f);
@@ -334,7 +414,7 @@ static void store_start(void)
     }
     { uint32_t t0 = now_ms(); UBYTE *scratch = (UBYTE *)chip_alloc(0, ST_SCRATCH); int loaded = store_load_tail(st, scratch, scratch ? ST_SCRATCH : 0, store_tail_cb, 0);
       for (g = gui_chat_count() - 1; g >= 0; g--) gui_select_chat(g);   /* loading counted the old lines as unread: clear, end on chat 0 */
-      wa_fmt(l, sizeof l, "store: %u chats, %u lines loaded from SYS:tachyon.chats/.msgs", (uint32_t)st->n, (uint32_t)(loaded < 0 ? 0 : loaded));
+      wa_fmt(l, sizeof l, "store: %u chats, %u lines loaded from tachyon.chats/.msgs", (uint32_t)st->n, (uint32_t)(loaded < 0 ? 0 : loaded));
       log_line(0, l); wa_fmt(l, sizeof l, "store: loading took %u ms", now_ms() - t0, 0); log_line(0, l); }
 }
 static void store_idle(void) { if (store_on && store_dirty(st)) store_flush(st); }
@@ -459,6 +539,16 @@ static int chat_input_to(void *ctx, char *user, uint32_t ucap, uint32_t *device,
     if (gui_quit) { gui_quit = 0; scpy(line, "/quit", cap); return 1; }
     return chat_input(ctx, line, cap);
 }
+/* F3 + number + Return (GUI_ACT_NEW_CHAT): the chat for that number is opened (created and stored when new) and selected */
+static void new_chat_by_number(void)
+{
+    char num[64]; int c; char l[96];
+    if (gui_take_outgoing(num, sizeof num) <= 0) return;
+    c = chat_for(num, 0, 0);
+    if (c < 0) { log_line(0, "chat: chat list full (32), new chat not created"); return; }
+    gui_select_chat(c);
+    wa_fmt(l, sizeof l, "chat: new chat %s opened by the user (F3)", num, 0); log_line(0, l);
+}
 /* one GUI step: a key (poll), the clock, what changed on the screen; never blocks, ~25 ms for a key echo, 140 ms for a
  * new message, up to 0.5 s for a chat switch (docs/UI.md). Called from io_recv's slices and from the yield hook. */
 static void gui_tick(void)
@@ -471,10 +561,12 @@ static void gui_tick(void)
     for (n = 0; n < 32; n++) {
         key = scr_wait_key(0);
         if (key == SCR_KEY_TIMEOUT && n) break;
+        if (key != SCR_KEY_TIMEOUT) entropy_event((uint32_t)key);                                  /* a key or click: its timing goes into the pool */
         act = gui_pump(key);
         if (act == GUI_ACT_SEND) queue_outgoing();
         else if (act == GUI_ACT_QUIT) gui_quit = 1;
         else if (act == GUI_ACT_WIPE_HISTORY) wipe_history();
+        else if (act == GUI_ACT_NEW_CHAT) new_chat_by_number();
         if (key == SCR_KEY_TIMEOUT) break;
     }
     u = now_unix();
@@ -560,7 +652,7 @@ static void on_ack(void *ctx, const char *msg_id, int status)
 }
 
 /* screen + GUI before the key computation, so the user sees the state from the first second; 0 = ok */
-/* The notification sound: SYS:notify.iff (IFF 8SVX, mono, 8-bit, uncompressed; tools/run-fsuae-net.sh copies
+/* The notification sound: notify.iff (IFF 8SVX, mono, 8-bit, uncompressed; tools/run-fsuae-net.sh copies
  * build/notify.iff). The BODY is read in 1 KB pieces and decimated by 2^k straight into Chip RAM so that it fits
  * NOTIFY_MAX bytes (Chip is ~13 KB short after the core buffers on the 2 MiB machine; the user's 13 KB at 22050 Hz
  * become 6.6 KB at 11025 Hz), then audio.device plays it on each incoming text (on_text). Nothing fatal: no file,
@@ -570,10 +662,10 @@ static int notify_ready, notify_plays, notify_inflight; static ULONG notify_gain
 static void notify_load(void)
 {
     BPTR f; UBYTE hdr[12], ch[8], vhdr[20]; ULONG rate = 0, body = 0, n, want; int shift = 0; UBYTE *dst; char l[120]; LONG r;
-    f = Open((STRPTR)"SYS:notify.iff", MODE_OLDFILE);
+    f = Open((STRPTR)TP("notify.iff"), MODE_OLDFILE);
     if (!f) return;                                                      /* no sound file: silent */
     if (Read(f, hdr, 12) != 12 || hdr[0] != 'F' || hdr[1] != 'O' || hdr[2] != 'R' || hdr[3] != 'M' || hdr[8] != '8' || hdr[9] != 'S' || hdr[10] != 'V' || hdr[11] != 'X') {
-        Close(f); log_line(0, "sound: SYS:notify.iff is not an IFF 8SVX file"); return;
+        Close(f); log_line(0, "sound: notify.iff is not an IFF 8SVX file"); return;
     }
     for (;;) {                                                           /* chunk walk: VHDR for the rate, stop at BODY */
         if (Read(f, ch, 8) != 8) { Close(f); log_line(0, "sound: notify.iff has no BODY chunk"); return; }
@@ -683,31 +775,48 @@ static void gui_end(int ok, const char *result)
     gui_on = 0;
 }
 
-static void consume_nextkeys(void *ctx) { (void)ctx; DeleteFile((STRPTR)"SYS:tachyon.next"); log_line(0, "keys: SYS:tachyon.next consumed (deleted)"); }
+/* first start without a seed file: the user's mouse and keys are the only real entropy (docs/RNG.md). 256 events, each a key,
+ * a click or a frame in which the mouse counters moved, counted as one bit each; the samples carry the CIA timers, the beam
+ * position and the counters at that moment. A few seconds of moving the mouse. */
+static void collect_entropy(void)
+{
+    uint32_t events = 0, t0 = now_ms(), shown = 0xffffffffUL; UWORD lastj = REG16(0xDFF00A); char l[64];
+    log_line(0, "rng: no seed file - collecting entropy from the user (mouse and keys, 256 events)");
+    while (events < 256) {
+        LONG key = scr_wait_key(1); UWORD j = REG16(0xDFF00A);                /* one frame at most */
+        if (key != SCR_KEY_TIMEOUT) { entropy_sample((uint32_t)key); events++; }
+        if (j != lastj) { lastj = j; entropy_sample(0x4D4F5553UL); events++; }  /* "MOUS": the counters moved */
+        if (events / 4 != shown) { shown = events / 4; wa_fmt(l, sizeof l, "Zufall: Maus bewegen, Tasten %u/256", events, 0); gui_conn_set(GUI_CONN_CONNECTING, l); gui_redraw_dirty(); }
+    }
+    pool_events += events;
+    wa_fmt(l, sizeof l, "rng: %u user events in %u ms", events, now_ms() - t0); log_line(0, l);
+}
+
+static void consume_nextkeys(void *ctx) { (void)ctx; DeleteFile((STRPTR)TP("tachyon.next")); log_line(0, "keys: tachyon.next consumed (deleted)"); }
 static void write_nextkeys(void *ctx)
 {
     static uint8_t rec[WA_NEXTKEYS_SIZE]; uint32_t n; BPTR f; (void)ctx;
     if (!(n = wa_nextkeys_write(rec, sizeof rec, &nextkeys))) return;
-    f = Open((STRPTR)"SYS:tachyon.next", MODE_NEWFILE);
-    if (f) { Write(f, rec, n); Close(f); log_line(0, nextkeys.have_es ? "keys: SYS:tachyon.next written (key pairs + es for the next start)" : "keys: SYS:tachyon.next written (key pairs for the next start)"); }
-    else log_line(0, "keys: cannot write SYS:tachyon.next");
+    f = Open((STRPTR)TP("tachyon.next"), MODE_NEWFILE);
+    if (f) { Write(f, rec, n); Close(f); log_line(0, nextkeys.have_es ? "keys: tachyon.next written (key pairs + es for the next start)" : "keys: tachyon.next written (key pairs for the next start)"); }
+    else log_line(0, "keys: cannot write tachyon.next");
 }
 
 static void write_prekeys(void *ctx)
 {
     static uint8_t rec[WA_PREKEYS_MAX_SIZE]; uint32_t n; BPTR f; (void)ctx;
     if (!(n = wa_prekeys_write(rec, sizeof rec, &prekeys))) return;
-    f = Open((STRPTR)"SYS:tachyon.prekeys", MODE_NEWFILE);
-    if (f) { Write(f, rec, n); Close(f); logf1("prekeys: SYS:tachyon.prekeys written (%s%u keys)", "", prekeys.n); }
-    else log_line(0, "prekeys: cannot write SYS:tachyon.prekeys");
+    f = Open((STRPTR)TP("tachyon.prekeys"), MODE_NEWFILE);
+    if (f) { Write(f, rec, n); Close(f); logf1("prekeys: tachyon.prekeys written (%s%u keys)", "", prekeys.n); }
+    else log_line(0, "prekeys: cannot write tachyon.prekeys");
 }
 static void write_creds(void *ctx)
 {
     static uint8_t rec[WA_CREDS_SIZE]; BPTR f; (void)ctx;
     if (wa_creds_write(rec, sizeof rec, &creds) != WA_CREDS_SIZE) return;
-    f = Open((STRPTR)"SYS:tachyon.creds", MODE_NEWFILE);
-    if (f) { Write(f, rec, WA_CREDS_SIZE); Close(f); logf1("creds: SYS:tachyon.creds written (%s)", creds.paired ? "paired" : "identity only", 0); }
-    else log_line(0, "creds: cannot write SYS:tachyon.creds");
+    f = Open((STRPTR)TP("tachyon.creds"), MODE_NEWFILE);
+    if (f) { Write(f, rec, WA_CREDS_SIZE); Close(f); logf1("creds: tachyon.creds written (%s)", creds.paired ? "paired" : "identity only", 0); }
+    else log_line(0, "creds: cannot write tachyon.creds");
 }
 
 #define QR_TOP 40                     /* first pixel row of the quiet zone */
@@ -779,7 +888,7 @@ static int32_t io_recv(void *ctx, uint8_t *p, uint32_t cap, uint32_t timeout_ms)
         int32_t r = (int32_t)bsdsock_recv(&net, p, cap, slice);
         gui_fade_tick(now_ms());                                 /* at most one SetRGB4 */
         if (r < 0) return r;
-        if (r > 0) { if (now_ms() - gui_last_tick >= 200) gui_tick(); return r; }
+        if (r > 0) { pool_net_samples++; entropy_event((uint32_t)r); if (now_ms() - gui_last_tick >= 200) gui_tick(); return r; }
         gui_tick();                                              /* a key (woken) or the slice's end */
         log_flush();                                             /* the line is idle: write the collected log lines */
         store_idle();                                            /* and the store's pending appends / chat records */
@@ -796,6 +905,10 @@ static int io_reconnect(void *ctx) { (void)ctx; return bsdsock_connect(&net, wa_
 static void finish(void)
 {
     BPTR done;
+    vb_stop();   /* before anything else: the server's code and counter die with the program */
+    if (stack_reserve) { FreeMem(stack_reserve, STACK_RESERVE); stack_reserve = 0; }
+    if (pool_net_samples) { char l[96]; wa_fmt(l, sizeof l, "rng: %u packet timings and %u events mixed into the pool, %u reseeds", pool_net_samples, pool_events, pool_reseeds); log_line(0, l); }
+    write_seed_file("end of the run");
     store_idle();
     notify_idle();                                                       /* a write that ended during the last computation is logged, not "in flight" */
     if (notify_inflight) { char l[64]; wa_fmt(l, sizeof l, "sound: a write is still in flight at exit (%u ms)", now_ms() - notify_t0, 0); log_line(0, l); }
@@ -808,7 +921,7 @@ static void finish(void)
     if (logfile) Close(logfile);
     chip_free_all();
     if (owncon) { Close(owncon); owncon = 0; con = 0; }
-    done = Open((STRPTR)"SYS:done", MODE_NEWFILE);
+    done = Open((STRPTR)TP("done"), MODE_NEWFILE);
     if (done) Close(done);
     CloseLibrary((struct Library *)DOSBase);
 }
@@ -817,67 +930,72 @@ int main(void)
 {
     static wa_probe_io io; static uint8_t seed[64], small[64], ncache[96], tcache[X509_CACHE_FILE_MAX]; static char nowstr[16], waip[20];
     uint32_t t_conn, t_dns, t_prep, gap_ms = 0, tries;
-    LONG n;
+    LONG n; int clock_ok, host_time_used = 0;
     char addr[16];
 
     SysBase = *(struct ExecBase **)4L;
     DOSBase = (struct DosLibrary *)OpenLibrary((STRPTR)"dos.library", 0);
     if (!DOSBase) return 20;
+    tdir_detect();
     con = Output();
-    if (!con || !IsInteractive(con)) { owncon = Open((STRPTR)"CON:0/11/640/245/Tachyon WhatsApp-Probe", MODE_NEWFILE); if (owncon) con = owncon; }
-    logfile = Open((STRPTR)"SYS:result.txt", MODE_NEWFILE);
-    tick0 = ticks_now();
+    if (!con || !IsInteractive(con)) { owncon = Open((STRPTR)"CON:0/11/640/245/Tachyon - Protokoll", MODE_NEWFILE); if (owncon) con = owncon; }
+    logfile = Open((STRPTR)TP("result.txt"), MODE_NEWFILE);
+    vb_start(); tick0 = ticks_now();
     out("Tachyon WhatsApp probe on the A500: bsdsocket.library -> TLS 1.3 -> WebSocket -> Noise XX\n");
     { static const char hint[] = "Bitte warten. Der 68000 rechnet: Identitaet, Schluessel und Prekeys bis zu 60 s, dann TLS ca. 32 s und Noise ca. 42 s\n"
                                  "je Verbindung; ein Punkt alle 2 s heisst: es geht weiter. Beim Pairing erscheint der QR-Code auf einem eigenen Schirm.\n";
       if (con) Write(con, (APTR)hint, str_len(hint)); }
 
     /* inputs */
-    if (read_file("SYS:seed.bin", seed, 64) != 64) { out("RESULT: SYS:seed.bin missing (64 bytes of entropy needed)\n"); finish(); return 10; }
-    if (clock_string(nowstr)) logf1("clock: Amiga time %s", nowstr, 0);
+    rng_pool_init(&pool); entropy_sample(0x53545254UL);                /* "STRT": the timers and the beam at program start */
+    n = read_file(TP("seed.bin"), seed, 64);
+    if (n >= 32) { rng_add(&pool, seed, (uint32_t)n); have_seed_file = 1; logf1("rng: seed file seed.bin loaded (%s%u bytes) and mixed into the pool", "", (uint32_t)n); }
+    else log_line(0, "rng: no seed.bin - entropy must come from the user before the first key");
+    clock_ok = clock_string(nowstr);
+    if (clock_ok) logf1("clock: Amiga time %s", nowstr, 0);
     else {
-        n = read_file("SYS:now.txt", small, 15);
-        if (n == 15) { int i; for (i = 0; i < 15; i++) nowstr[i] = (char)small[i]; nowstr[15] = 0; logf1("clock: Amiga clock not set, using host time %s from SYS:now.txt", nowstr, 0); }
+        n = read_file(TP("now.txt"), small, 15);
+        if (n == 15) { int i; for (i = 0; i < 15; i++) nowstr[i] = (char)small[i]; nowstr[15] = 0; host_time_used = 1; logf1("clock: Amiga clock not set, using host time %s from now.txt", nowstr, 0); }
         else { nowstr[0] = 0; log_line(0, "clock: no time source, certificate validity period not checked"); }
     }
-    n = read_file("SYS:waip.txt", small, 19); if (n > 0) { int i; for (i = 0; i < n && small[i] > ' '; i++) waip[i] = (char)small[i]; waip[i] = 0; } else waip[0] = 0;
-    n = read_file("SYS:gap.txt", small, 8); if (n > 0) { int i; for (i = 0; i < n && small[i] >= '0' && small[i] <= '9'; i++) gap_ms = gap_ms * 10 + (uint32_t)(small[i] - '0'); gap_ms *= 1000; }
+    n = read_file(TP("waip.txt"), small, 19); if (n > 0) { int i; for (i = 0; i < n && small[i] > ' '; i++) waip[i] = (char)small[i]; waip[i] = 0; } else waip[0] = 0;
+    n = read_file(TP("gap.txt"), small, 8); if (n > 0) { int i; for (i = 0; i < n && small[i] >= '0' && small[i] <= '9'; i++) gap_ms = gap_ms * 10 + (uint32_t)(small[i] - '0'); gap_ms *= 1000; }
 
     io.ctx = 0; io.send = io_send; io.recv = io_recv; io.reconnect = io_reconnect; io.now_ms = now_ms; io.log = log_line; io.alloc = chip_alloc;
     io.host = "web.whatsapp.com"; io.now = nowstr[0] ? nowstr : 0; io.seed = seed; io.seed_len = 64;
     io.gap_ms = gap_ms; io.tunnel = 0; io.use_cache = 0; io.debug = 0; io.hold_ms = 0;
-    n = read_file("SYS:noisecache.bin", ncache, 96);
+    n = read_file(TP("noisecache.bin"), ncache, 96);
     io.noise_cache_in = n >= 32 ? ncache : 0; io.noise_leaf_cache_in = n >= 64 ? ncache + 32 : 0; io.noise_static_in = n == 96 ? ncache + 64 : 0;
-    log_line(0, io.noise_static_in ? "noise: certificate cache loaded from SYS:noisecache.bin (intermediate + leaf + server static)" : io.noise_leaf_cache_in ? "noise: certificate cache loaded from SYS:noisecache.bin (intermediate + leaf)" : io.noise_cache_in ? "noise: certificate cache loaded from SYS:noisecache.bin (intermediate)" : "noise: certificate cache empty (no SYS:noisecache.bin)");
-    n = read_file("SYS:tlscache.bin", tcache, sizeof tcache);
+    log_line(0, io.noise_static_in ? "noise: certificate cache loaded from noisecache.bin (intermediate + leaf + server static)" : io.noise_leaf_cache_in ? "noise: certificate cache loaded from noisecache.bin (intermediate + leaf)" : io.noise_cache_in ? "noise: certificate cache loaded from noisecache.bin (intermediate)" : "noise: certificate cache empty (no noisecache.bin)");
+    n = read_file(TP("tlscache.bin"), tcache, sizeof tcache);
     if (n > 0) { io.tls_cache_in = tcache; io.tls_cache_in_len = (uint32_t)n; }
-    log_line(0, n > 0 ? "tls: certificate cache loaded from SYS:tlscache.bin" : "tls: certificate cache empty (no SYS:tlscache.bin)");
-    pair_mode = read_file("SYS:pair.txt", small, 4) >= 0;
+    log_line(0, n > 0 ? "tls: certificate cache loaded from tlscache.bin" : "tls: certificate cache empty (no tlscache.bin)");
+    pair_mode = read_file(TP("probe.txt"), small, 4) < 0;             /* the chat client unless probe.txt asks for the bare probe */
     io.mode = pair_mode ? WA_MODE_PAIR : WA_MODE_PROBE;
     if (pair_mode) {
         static uint8_t rec[WA_CREDS_SIZE + 1];
         io.creds = &creds; io.creds_loaded = 0; io.qr_mask = 2;        /* fixed mask: ~2 s less per code on the 68000 */
         io.show_qr = show_qr; io.qr_tick = qr_tick; io.qr_hide = qr_hide; io.save_creds = write_creds;
-        n = read_file("SYS:tachyon.creds", rec, sizeof rec);
+        n = read_file(TP("tachyon.creds"), rec, sizeof rec);
         if (n > 0) {
-            if (!wa_creds_read(&creds, rec, (uint32_t)n)) { out("RESULT: SYS:tachyon.creds is not a valid record - refusing to continue (delete it to pair anew)\n"); finish(); return 10; }
+            if (!wa_creds_read(&creds, rec, (uint32_t)n)) { out("RESULT: tachyon.creds is not a valid record - refusing to continue (delete it to pair anew)\n"); finish(); return 10; }
             io.creds_loaded = 1;
-            log_line(0, creds.paired ? "creds: SYS:tachyon.creds loaded: paired, will log in (identity check skipped on the 68000: 20 s)" : "creds: SYS:tachyon.creds loaded: identity only, will pair");
-        } else log_line(0, "creds: no SYS:tachyon.creds: a new identity will be generated, QR pairing follows");
+            log_line(0, creds.paired ? "creds: tachyon.creds loaded: paired, will log in (identity check skipped on the 68000: 20 s)" : "creds: tachyon.creds loaded: identity only, will pair");
+        } else log_line(0, "creds: no tachyon.creds: a new identity will be generated, QR pairing follows");
         /* one-time prekeys: a batch of 10 (33 s before the connection), uploaded after <success> when the server runs low */
         {   static uint8_t prec[WA_PREKEYS_MAX_SIZE + 1];
             io.prekeys = &prekeys; io.prekeys_loaded = 0; io.prekeys_wanted = 10; io.save_prekeys = write_prekeys; io.linger_ms = 10000;
             /* key material for the next start (SYS:tachyon.next): consumed before use, recomputed while online */
             io.nextkeys = &nextkeys; io.nextkeys_loaded = 0; io.precompute_next = 1; io.consume_nextkeys = consume_nextkeys; io.save_nextkeys = write_nextkeys;
-            {   static uint8_t nrec[WA_NEXTKEYS_SIZE + 1]; LONG nn = read_file("SYS:tachyon.next", nrec, sizeof nrec);
-                if (nn > 0 && wa_nextkeys_read(&nextkeys, nrec, (uint32_t)nn)) { io.nextkeys_loaded = 1; log_line(0, nextkeys.have_es ? "keys: SYS:tachyon.next loaded (key pairs + es for this connection)" : "keys: SYS:tachyon.next loaded (key pairs for this connection)"); }
-                else if (nn > 0) { log_line(0, "keys: SYS:tachyon.next is not a valid record, ignored and deleted"); DeleteFile((STRPTR)"SYS:tachyon.next"); }
+            {   static uint8_t nrec[WA_NEXTKEYS_SIZE + 1]; LONG nn = read_file(TP("tachyon.next"), nrec, sizeof nrec);
+                if (nn > 0 && wa_nextkeys_read(&nextkeys, nrec, (uint32_t)nn)) { io.nextkeys_loaded = 1; log_line(0, nextkeys.have_es ? "keys: tachyon.next loaded (key pairs + es for this connection)" : "keys: tachyon.next loaded (key pairs for this connection)"); }
+                else if (nn > 0) { log_line(0, "keys: tachyon.next is not a valid record, ignored and deleted"); DeleteFile((STRPTR)TP("tachyon.next")); }
             }
-            n = read_file("SYS:tachyon.prekeys", prec, sizeof prec);
+            n = read_file(TP("tachyon.prekeys"), prec, sizeof prec);
             if (n > 0) {
-                if (!wa_prekeys_read(&prekeys, prec, (uint32_t)n)) { out("RESULT: SYS:tachyon.prekeys is not a valid record - refusing to continue (delete it for a new batch)\n"); finish(); return 10; }
+                if (!wa_prekeys_read(&prekeys, prec, (uint32_t)n)) { out("RESULT: tachyon.prekeys is not a valid record - refusing to continue (delete it for a new batch)\n"); finish(); return 10; }
                 io.prekeys_loaded = 1;
-                logf1("prekeys: SYS:tachyon.prekeys loaded: %s%u keys", "", prekeys.n);
+                logf1("prekeys: tachyon.prekeys loaded: %s%u keys", "", prekeys.n);
             }
         }
         /* Signal sessions and the interim chat (docs/SIGNAL.md) */
@@ -885,14 +1003,14 @@ int main(void)
             sessions = (sig_store *)chip_alloc(0, sizeof(sig_store)); sessions_rec = (uint8_t *)chip_alloc(0, SIG_STORE_MAX_SIZE + 1);
             if (!sessions || !sessions_rec) { out("RESULT: no Chip RAM for the session store\n"); finish(); return 10; }
             io.sessions = sessions; io.sessions_loaded = 0; io.save_sessions = write_sessions; io.chat_recv = chat_recv;
-            n = read_file("SYS:tachyon.sessions", sessions_rec, SIG_STORE_MAX_SIZE + 1);
-            if (n <= 0) n = read_file("SYS:tachyon.sessions.tmp", sessions_rec, SIG_STORE_MAX_SIZE + 1);      /* a crash between the write and the rename */
+            n = read_file(TP("tachyon.sessions"), sessions_rec, SIG_STORE_MAX_SIZE + 1);
+            if (n <= 0) n = read_file(TP("tachyon.sessions.tmp"), sessions_rec, SIG_STORE_MAX_SIZE + 1);      /* a crash between the write and the rename */
             if (n > 0) {
-                if (!sig_store_read(sessions, sessions_rec, (uint32_t)n)) { out("RESULT: SYS:tachyon.sessions is not a valid record - refusing to continue (delete it to start without sessions)\n"); finish(); return 10; }
+                if (!sig_store_read(sessions, sessions_rec, (uint32_t)n)) { out("RESULT: tachyon.sessions is not a valid record - refusing to continue (delete it to start without sessions)\n"); finish(); return 10; }
                 io.sessions_loaded = 1;
-                logf1("sessions: SYS:tachyon.sessions loaded: %s%u sessions", "", sessions->n);
+                logf1("sessions: tachyon.sessions loaded: %s%u sessions", "", sessions->n);
             }
-            n = read_file("SYS:chat.txt", ctext, sizeof ctext - 1);
+            n = read_file(TP("chat.txt"), ctext, sizeof ctext - 1);
             if (n > 0) {
                 uint32_t i = 0, k = 0, secs = 0;
                 while (i < (uint32_t)n && ctext[i] != '\n' && k < sizeof chat_peer - 1) chat_peer[k++] = (char)ctext[i++];
@@ -915,7 +1033,23 @@ int main(void)
     host_now = nowstr;
     if (pair_mode && gui_start() == 0) {
         io.on_state = on_state; io.on_time = on_time; io.on_text = on_text; io.on_own_text = on_own_text; io.on_sent = on_sent; io.on_ack = on_ack; io.chat_input_to = chat_input_to;
+        if (!chat_peer[0]) io.linger_ms = 86400000UL;                   /* no scripted chat: online until the user quits (Esc Esc, Amiga-Q) */
     }
+    {   /* Tachyon:ready: StartTachyon (WaitReady) holds the stack back until we are loaded and on screen. TheWire13 sizes its
+         * pools from what is free when it starts: before we are loaded it takes everything (seen: 37 KB Fast left for us),
+         * after our receive buffers it finds nothing and crashes ("Software error - task held"). Between the two - the
+         * 460 KB program resident, the big buffers not yet allocated - is the order of all live runs (NETWORK.md 6).
+         * The reserve: the stack leaves nothing at all ("Unable to load echo: insufficient free store" for a 1 KB command
+         * after it), so we hold 128 KB until it answers and free them for mini_ntp and the rest of StartTachyon. */
+        stack_reserve = AllocMem(STACK_RESERVE, MEMF_PUBLIC);
+        BPTR r = Open((STRPTR)TP("ready"), MODE_NEWFILE); if (r) { Write(r, (APTR)"ok\n", 3); Close(r); }
+    }
+    /* the DRBG seed: the pool (seed file + start samples) when a seed file was there, else the user's mouse and keys first
+     * (docs/RNG.md: the quartz-derived timers alone are no entropy; a human is). The seed file is written at once. */
+    if (!have_seed_file && !gui_on) { out("RESULT: seed.bin missing and no screen to collect entropy on\n"); finish(); return 10; }
+    if (!have_seed_file) collect_entropy();
+    { hmac_drbg d; rng_seed_drbg(&pool, &d); drbg_generate(&d, seed, 64); }
+    io.seed = seed; io.seed_len = 64;
 
     /* offline part first: the three X25519 key pairs (~10 s on the 68000) while the stack starts in parallel */
     t_prep = now_ms();
@@ -932,10 +1066,42 @@ int main(void)
     }
     if (!net.base) { log_line(0, "net: bsdsocket.library did not open within 60 s - is the TCP/IP stack running?"); out("RESULT: no bsdsocket.library\n"); gui_end(0, "no stack"); finish(); return 10; }
     logf1("net: bsdsocket.library v%u open, stack answers (socket() ok) after %u tries", (const char *)(ULONG)net.base->lib_Version, tries + 1);
+    if (stack_reserve) { FreeMem(stack_reserve, STACK_RESERVE); stack_reserve = 0; }
+    {   /* Tachyon:netready: StartTachyon (WaitReady) may run mini_ntp now - the reserve is free again */
+        BPTR r = Open((STRPTR)TP("netready"), MODE_NEWFILE); if (r) { Write(r, (APTR)"ok\n", 3); Close(r); }
+    }
+    if (!host_time_used) {
+        /* StartTachyon deletes ntp.done, starts us, the stack and then mini_ntp, and writes ntp.done when mini_ntp has
+         * returned (ntp.log itself exists, empty, while mini_ntp still runs). Wait for it, up to 20 s, even when the clock
+         * already looked plausible: FS-UAE sets the Amiga clock to the host's LOCAL time, we count in UTC, and the first
+         * start went online with +1 h. */
+        uint32_t t0 = now_ms(); int ntp_done = 0; BPTR l;
+        if (gui_on) { gui_conn_set(GUI_CONN_CONNECTING, "Warte auf die Uhrzeit (mini_ntp) ..."); gui_tick(); }
+        while (now_ms() - t0 < 30000) {                                /* mini_ntp took 12 s in the test runs (DNS + NTP) */
+            struct Process *pr = (struct Process *)FindTask(0); APTR oldwin = pr->pr_WindowPtr; pr->pr_WindowPtr = (APTR)-1;
+            l = Lock((STRPTR)TP("ntp.done"), SHARED_LOCK); pr->pr_WindowPtr = oldwin;
+            if (l) { UnLock(l); ntp_done = 1; break; }
+            Delay(25); gui_tick(); entropy_sample(0x434C4B20UL);
+        }
+        clock_ok = clock_string(nowstr); io.now = clock_ok ? nowstr : 0;
+        {   char l2[120];
+            if (ntp_done) wa_fmt(l2, sizeof l2, "clock: mini_ntp done after %u ms, Amiga clock now %s", now_ms() - t0, clock_ok ? nowstr : "still not set");
+            else wa_fmt(l2, sizeof l2, "clock: no ntp.done after 30 s - %s", clock_ok ? "going on with the start time" : "no time, certificate validity period not checked this run");
+            log_line(0, l2);
+        }
+    }
+    write_seed_file("stack up");                                       /* a crash later leaves a usable seed for the next start */
+    if (read_file(TP("offline.txt"), small, 4) >= 0) {
+        log_line(0, "offline: offline.txt present - stopping before the DNS lookup, no connection made");
+        wa_fmt(aline, sizeof aline, "RESULT: offline test - screen %s, stack up after %u tries, clock %s\n", gui_on ? "up" : "off", tries + 1, clock_ok ? nowstr : "not set");
+        out(aline);
+        if (gui_on) { gui_conn_set(GUI_CONN_OFFLINE, "Offline-Test: keine Verbindung"); gui_tick(); Delay(250); }
+        gui_end(1, "offline"); finish(); return 0;
+    }
     t_dns = now_ms();
     if (gui_on) { gui_conn_set(GUI_CONN_CONNECTING, "DNS: web.whatsapp.com ..."); gui_tick(); }
     if (!bsdsock_resolve(&net, "web.whatsapp.com", waip[0] ? waip : 0, &wa_addr)) {
-        logf1("net: %s failed, errno %u, and no SYS:waip.txt fallback", net.fail ? net.fail : "resolve", (uint32_t)net.err);
+        logf1("net: %s failed, errno %u, and no waip.txt fallback", net.fail ? net.fail : "resolve", (uint32_t)net.err);
         out("RESULT: name resolution failed\n"); gui_end(0, "dns"); finish(); return 10;
     }
     t_dns = now_ms() - t_dns;
@@ -954,9 +1120,9 @@ int main(void)
         int ok = wa_probe_run(&io);
         if (net.fail) logf1("net: last failed socket call %s, errno %u", net.fail, (uint32_t)net.err);   /* also when the core closed the stream itself (a failed send inside the offline batch, live run 6) */
         if (ok && io.noise_cache_valid) {
-            BPTR cf = Open((STRPTR)"SYS:noisecache.bin", MODE_NEWFILE);
-            if (cf) { Write(cf, io.noise_cache_fp, 32); if (io.noise_leaf_valid) { Write(cf, io.noise_leaf_fp, 32); if (io.noise_static_valid) Write(cf, io.noise_static_out, 32); } Close(cf); log_line(0, io.noise_static_valid ? "noise: certificate cache (intermediate + leaf + server static) written to SYS:noisecache.bin" : io.noise_leaf_valid ? "noise: certificate cache (intermediate + leaf) written to SYS:noisecache.bin" : "noise: certificate cache fingerprint written to SYS:noisecache.bin"); }
-            if (io.tls_cache_out_len) { BPTR tf = Open((STRPTR)"SYS:tlscache.bin", MODE_NEWFILE); if (tf) { Write(tf, io.tls_cache_out, io.tls_cache_out_len); Close(tf); log_line(0, "tls: certificate cache written to SYS:tlscache.bin"); } }
+            BPTR cf = Open((STRPTR)TP("noisecache.bin"), MODE_NEWFILE);
+            if (cf) { Write(cf, io.noise_cache_fp, 32); if (io.noise_leaf_valid) { Write(cf, io.noise_leaf_fp, 32); if (io.noise_static_valid) Write(cf, io.noise_static_out, 32); } Close(cf); log_line(0, io.noise_static_valid ? "noise: certificate cache (intermediate + leaf + server static) written to noisecache.bin" : io.noise_leaf_valid ? "noise: certificate cache (intermediate + leaf) written to noisecache.bin" : "noise: certificate cache fingerprint written to noisecache.bin"); }
+            if (io.tls_cache_out_len) { BPTR tf = Open((STRPTR)TP("tlscache.bin"), MODE_NEWFILE); if (tf) { Write(tf, io.tls_cache_out, io.tls_cache_out_len); Close(tf); log_line(0, "tls: certificate cache written to tlscache.bin"); } }
         }
         wa_fmt(aline, sizeof aline, "TIMING: keys %u ms (tls %u + noise %u, before connect), dns %u ms, tcp connect %u ms, tls %u ms, ws %u ms, server hello %u ms, client finish %u ms, accepted %u ms (ms since connect, %u pongs%s)\n",
                t_prep, io.t_tls_key, io.t_noise_keys, t_dns, t_conn, io.t_tls, io.t_ws, io.t_hello, io.t_finish, io.t_accepted, io.pongs, io.noise_cert_cached ? ", Noise cert cache hit" : "");

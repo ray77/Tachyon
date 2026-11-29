@@ -124,6 +124,7 @@ static ULONG  today_day;            /* days since 1970 of "today" in local time,
 static int    text_mode = GUI_TEXT_FAST, scroll_mode = GUI_SCROLL_BLIT, last_scrolled;
 static int    focus;                /* 0 list, 1 input */
 static int    help_open, help_dirty, esc_armed, insert_mode = 1;
+static int    newchat;              /* F3: the input line takes a phone number for a new chat (GUI_ACT_NEW_CHAT) */
 #define FADE_STEPS  16              /* cursor fade (gui_fade_tick): ramp steps, ms up / bright / down / dark */
 #define FADE_UP     800UL
 #define FADE_HOLD   200UL
@@ -1095,7 +1096,8 @@ static void draw_input(void)
     for (row = 0; row < 2; row++) {
         int y = row ? INPUT_ROW2 : INPUT_ROW1;
         cells_clear(CONV_COL, CONV_COLS, P_INPUT);
-        if (input_len == 0 && row == 0 && focus != 1) cells_puts(INPUT_COL, "Nachricht schreiben ...", P_GREY, P_INPUT, 0, COLS);
+        if (input_len == 0 && row == 0 && newchat) cells_puts(INPUT_COL + 1, "Neuer Chat: Rufnummer mit Landesvorwahl, z.B. 4917...", P_GREY, P_INPUT, 0, COLS);   /* cell 0 is the cursor */
+        else if (input_len == 0 && row == 0 && focus != 1) cells_puts(INPUT_COL, "Nachricht schreiben ...", P_GREY, P_INPUT, 0, COLS);
         for (k = 0; k < INPUT_COLS; k++) {
             int idx = input_win + row * INPUT_COLS + k, c = INPUT_COL + k;
             if (idx < input_len) cells_put1(c, input[idx], P_WHITE, P_INPUT);
@@ -1107,6 +1109,7 @@ static void draw_input(void)
         if (row == 0 && input_win > 0) cells_put1(CONV_COL, '<', P_GREY, P_INPUT);
         if (row == 1 && input_win + INPUT_WIN < input_len) cells_put1(CONV_COL + CONV_COLS - 1, '>', P_GREY, P_INPUT);
         if (row == 1 && !insert_mode) cells_put1(CONV_COL + CONV_COLS - 1, 'U', P_YELLOW, P_INPUT);
+        if (row == 1 && newchat) cells_put1(CONV_COL + CONV_COLS - 2, 'N', P_YELLOW, P_INPUT);
         flush_cells(SLOT_INPUT + row, CONV_COL, CONV_COLS, y);
     }
     input_dirty = 0;
@@ -1117,6 +1120,7 @@ static void draw_status(void)
     cells_clear(0, COLS, P_PANEL);
     if (conn_detail_len) cells_put(1, conn_detail, conn_detail_len > 36 ? 36 : conn_detail_len, P_LTGREY, P_PANEL, 0, 38);
     if (esc_armed) cells_puts(40, "Esc nochmal: Beenden", P_YELLOW, P_PANEL, 0, 73);
+    else if (newchat) cells_puts(40, "Neuer Chat: Nummer, Return. Esc", P_YELLOW, P_PANEL, 0, 73);
     else if (focus == 1) cells_puts(40, "F1 Hilfe  Tab Chatliste  Return", P_GREY, P_PANEL, 0, 73);
     else cells_puts(40, "F1 Hilfe  Tab Eingabe  Auf/Ab", P_GREY, P_PANEL, 0, 73);
     if (clk_hh >= 0) { UBYTE t[5]; put_dec(t, (ULONG)clk_hh, 2); t[2] = ':'; put_dec(t + 3, (ULONG)clk_mm, 2); cells_put(74, t, 5, P_WHITE, P_PANEL, 0, COLS); }
@@ -1135,6 +1139,7 @@ static const char *help_lines[] = {
     "Links / Rechts Cursor, mit Shift: Anfang / Ende",
     "Backspace, Del Zeichen l\xF6schen",
     "F2             Einf\xFCgen / \xDC" "berschreiben",
+    "F3             Neuer Chat: Rufnummer eingeben, Return",
     "Esc            Eingabe l\xF6schen, zweimal: Beenden",
     "Amiga+Q        Beenden",
     "F1 / Help      diese Hilfe (jede Taste schlie\xDFt sie)",
@@ -1380,6 +1385,10 @@ int gui_pump(LONG key)
         switch (code) {
         case 0x50: case SCR_KEY_HELP: help_open = 1; help_dirty = 1; return GUI_ACT_NONE;          /* F1, Help */
         case 0x51: insert_mode = !insert_mode; input_dirty = 1; return GUI_ACT_NONE;                 /* F2 */
+        case 0x52:                                                                                   /* F3: new chat by number */
+            newchat = !newchat; input_len = cursor = input_win = 0;
+            if (focus != 1) focus = 1;
+            input_dirty = 1; status_dirty = 1; return GUI_ACT_NONE;
         case SCR_KEY_UP:
             if (shift) scroll_conv(conv_rows - 1);
             else if (focus == 0) { int p = order_pos(cur_chat), before = cur_chat; select_pos(p - 1); if (cur_chat != before) { action_chat = cur_chat; return GUI_ACT_SWITCH; } }
@@ -1407,13 +1416,22 @@ int gui_pump(LONG key)
         focus = !focus; input_dirty = 1; status_dirty = 1; return GUI_ACT_NONE;
     case 13:                                                                       /* Return */
         if (focus == 0) { focus = 1; input_dirty = 1; status_dirty = 1; return GUI_ACT_NONE; }
+        if (newchat) {                                                             /* the digits of the typed number (a leading + or 00 dropped) */
+            int i, n = 0;
+            for (i = 0; i < input_len; i++) if (input[i] >= '0' && input[i] <= '9') outgoing[n++] = input[i];
+            while (n > 1 && outgoing[0] == '0') { bcopy_(outgoing, outgoing + 1, (ULONG)n - 1); n--; }
+            if (n < 6) return GUI_ACT_NONE;                                       /* too short for a number: keep editing */
+            outgoing_len = n; outgoing[n] = 0;
+            newchat = 0; input_len = cursor = input_win = 0; input_dirty = 1; status_dirty = 1;
+            return GUI_ACT_NEW_CHAT;
+        }
         if (input_len == 0 || cur_chat < 0) return GUI_ACT_NONE;
         bcopy_(outgoing, input, (ULONG)input_len); outgoing_len = input_len; outgoing[outgoing_len] = 0;
         input_len = cursor = input_win = 0; input_dirty = 1;
         action_chat = cur_chat;
         return GUI_ACT_SEND;
     case 27:                                                                       /* Esc */
-        if (input_len) { input_len = cursor = input_win = 0; input_dirty = 1; esc_armed = 0; return GUI_ACT_NONE; }
+        if (input_len || newchat) { input_len = cursor = input_win = 0; newchat = 0; input_dirty = 1; status_dirty = 1; esc_armed = 0; return GUI_ACT_NONE; }
         if (esc_armed) { esc_armed = 0; return GUI_ACT_QUIT; }
         esc_armed = 1; status_dirty = 1; return GUI_ACT_NONE;
     case 8:  if (cursor > 0) { cursor--; input_delete(cursor); } return GUI_ACT_NONE;   /* Backspace */
@@ -1440,6 +1458,7 @@ int gui_take_outgoing(char *utf8, int cap)
 int gui_input_length(void) { return input_len; }
 int gui_focus(void) { return focus; }
 int gui_help_visible(void) { return help_open; }
+int gui_newchat_mode(void) { return newchat; }
 void gui_set_log(void (*fn)(const char *line)) { log_hook = fn; }
 
 /* cursor fade: pen P_CURSOR runs between the input box colour and white (yellow in overwrite mode) on a smoothstep
@@ -1482,7 +1501,7 @@ void gui_clear_all(void)
     for (i = 0; i < GUI_MAX_CHATS; i++) chats[i].used = 0;
     nchats = 0; cur_chat = -1; list_top = 0; conv_scroll = 0;
     conv_id = 0; conv_len = 0;
-    focus = 0; help_open = 0; wipe_ask = 0; esc_armed = 0;
+    focus = 0; help_open = 0; wipe_ask = 0; esc_armed = 0; newchat = 0;
     input_len = cursor = input_win = 0; outgoing_len = 0; action_chat = -1;
     conv_invalidate(0, conv_rows - 1);                                  /* also under a help box */
     hdr_dirty = list_dirty_all = conv_dirty = input_dirty = status_dirty = 1; conv_full = 1;
@@ -1500,7 +1519,7 @@ int gui_init(void *arena, ULONG size)
     tcap = size - (ULONG)nslots * sizeof(struct gui_msg);
     mhead = mcount = 0; thead = ttail = 0; next_id = 1; dropped = 0;
     nchats = 0; cur_chat = -1; list_top = 0; conv_scroll = 0;
-    focus = 0; help_open = 0; esc_armed = 0; insert_mode = 1;        /* the list first: Up/Down picks a chat, typing jumps to the input */
+    focus = 0; help_open = 0; esc_armed = 0; insert_mode = 1; newchat = 0;   /* the list first: Up/Down picks a chat, typing jumps to the input */
     input_len = cursor = input_win = 0; outgoing_len = 0;
     conv_id = 0; conv_len = 0; rows_drawn = 0; scroll_count = 0;
     conn_state = GUI_CONN_OFFLINE; conn_detail_len = 0; clk_hh = -1; today_day = 0;
