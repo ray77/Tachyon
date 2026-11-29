@@ -10,15 +10,15 @@ Der emulierte A500 (FS-UAE, zyklengenau, 68000 bei 7,09 MHz, 2 MiB Fast) **chatt
 
 ### Screenshots
 
-Host-Renderer (`make gui-png`), pixelgleich mit dem A500-Schirm (640 × 256, 16 Farben, hier mit doppelter Zeilenhöhe):
+Host-Renderer (`make gui-png`), pixelgleich mit dem A500-Schirm (640 × 256, 16 Farben, hier mit doppelter Zeilenhöhe), deutsche Oberfläche (englische Fassung in [README.md](README.md)):
 
 | Chat mit Verlauf | Hilfe (F1) |
 |---|---|
-| ![Chat mit Verlauf](docs/img/gui-history.png) | ![Hilfe](docs/img/gui-help.png) |
+| ![Chat mit Verlauf](docs/img/de/gui-history.png) | ![Hilfe](docs/img/de/gui-help.png) |
 
 | Chat mit Ungelesen-Pillen | Emojis (16 × 8 Pixel, 16 Farben) |
 |---|---|
-| ![Chat](docs/img/gui-idle.png) | ![Emojis](docs/img/gui-emoji.png) |
+| ![Chat](docs/img/de/gui-idle.png) | ![Emojis](docs/img/de/gui-emoji.png) |
 
 Dasselbe Programm in FS-UAE unter Kickstart 1.3 (Offline-Demo `make run-gui`):
 
@@ -189,7 +189,7 @@ Budgets sind ungemessene Ziele. Tatsächlichen OS- und Stackverbrauch, Fragmenti
 
 Native Intuition/graphics.library, bevorzugt 640×256 PAL in vier Farben. Kontaktliste, Chatfenster, Texteingabe, Senden, Status, ungelesene Nachrichten, scrollbarer Verlauf. Netzwerk und Kryptografie dürfen die GUI nicht dauerhaft blockieren.
 
-- **Client-Oberfläche (`ui/gui.c`, docs/UI.md), seit Lauf 15 live:** 640×256 in 16 Farben, Chatliste mit Ungelesen-Pillen (Name, sonst Nummer), abgerundete Sprechblasen mit Spitze, Zeitstempel und Lesehaken, zweizeilige Eingabe mit Umlauten und fadendem Cursor (Palettenanimation, keine Bitplane-Schreibzugriffe), Maus und Cursortasten (RAWKEY, weil Kickstart 1.3 VANILLAKEY die Pfeile schluckt), Hilfe mit „Alle Chats löschen (Namen bleiben)“; Nachrichtenspeicher 48 KiB, eigener Textrenderer direkt in die Bitplanes, nur geänderte Bereiche werden gezeichnet; Host-Renderer und Test (`make gui-test`, `make gui-png`), Amiga-Demo (`make run-gui`). In der A500-Probe (`make run-chat`): Verbindungszustand, Selbst-Chat und Partner, gesendete und empfangene Texte mit Server-Ack/Quittungen, Uhr nach der Serverzeit, Verlauf von Platte, Ton bei Empfang, 40-ms-Empfangsscheiben, solange die Eingabe den Fokus hat.
+- **Client-Oberfläche (`ui/gui.c`, docs/UI.md), seit Lauf 15 live:** 640×256 in 16 Farben, Chatliste mit Ungelesen-Pillen (Name, sonst Nummer), abgerundete Sprechblasen mit Spitze, Zeitstempel und Lesehaken, zweizeilige Eingabe mit Umlauten und fadendem Cursor (Palettenanimation, keine Bitplane-Schreibzugriffe), Maus und Cursortasten (RAWKEY, weil Kickstart 1.3 VANILLAKEY die Pfeile schluckt), Hilfe mit „Alle Chats löschen (Namen bleiben)“ und Sprachwahl (D / E, Standard Englisch, gespeichert in `tachyon.lang`; alle Bildschirmtexte und Medien-Platzhalter in `ui/lang.h`); Nachrichtenspeicher 48 KiB, eigener Textrenderer direkt in die Bitplanes, nur geänderte Bereiche werden gezeichnet; Host-Renderer und Test (`make gui-test`, `make gui-png`), Amiga-Demo (`make run-gui`). In der A500-Probe (`make run-chat`): Verbindungszustand, Selbst-Chat und Partner, gesendete und empfangene Texte mit Server-Ack/Quittungen, Uhr nach der Serverzeit, Verlauf von Platte, Ton bei Empfang, 40-ms-Empfangsscheiben, solange die Eingabe den Fokus hat.
 
 Version 1.0: ✅ direkte Verbindung, ✅ QR-Pairing als verknüpftes Gerät, ✅ persistente Identität, ⬜ Wiederverbindung, ✅ Text senden/empfangen, ✅ E2EE, ✅ Kontakte (Namen aus Pushname/Adressbuch), ⬜ Gruppen, ✅ lokale Historie, ✅ Lesebestätigungen.
 
