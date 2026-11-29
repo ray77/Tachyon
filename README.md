@@ -1,58 +1,58 @@
 <p align="center"><img src="docs/img/tachyon.png" alt="Tachyon" width="220"></p>
 
-*[English version](README.en.md)*
+*[Deutsche Fassung](README.de.md) · German version*
 
-# Tachyon – Native WhatsApp für den Amiga 500
+# Tachyon – Native WhatsApp for the Amiga 500
 
-## Stand (2026-11-28 abends)
+## Status (2026-11-28 evening)
 
-Der emulierte A500 (FS-UAE, zyklengenau, 68000 bei 7,09 MHz, 2 MiB Fast) **chattet mit WhatsApp**: als verknüpftes Gerät angemeldet, Login mit gespeicherten Zugangsdaten in ≈ 48 s, Texte in beide Richtungen Ende zu Ende verschlüsselt, eigene Chat-Oberfläche mit Verlauf auf Platte, Benachrichtigungston und Emojis – mit eigenem Stack von TCP aufwärts, ohne Gateway, ohne Fremdrechenleistung. Das Telefon führt ihn als „Firefox (Amiga 500)“. 30 Live-Läufe am 2026-11-28, der letzte 10 Minuten am Stück ohne Hänger. Alles in `docs/` ist gemessen, nichts geschätzt.
+The emulated A500 (FS-UAE, cycle-exact, 68000 at 7.09 MHz, 2 MiB Fast) **chats with WhatsApp**: logged in as a linked device, login with stored credentials in ≈ 48 s, text in both directions end-to-end encrypted, its own chat interface with history on disk, notification sound and emojis – with its own stack from TCP upward, no gateway, no outside computing power. The phone lists it as "Firefox (Amiga 500)". 30 live runs on 2026-11-28, the last one 10 minutes straight without a hang. Everything in `docs/` is measured, nothing is estimated.
 
 ### Screenshots
 
-Host-Renderer (`make gui-png`), pixelgleich mit dem A500-Schirm (640 × 256, 16 Farben, hier mit doppelter Zeilenhöhe):
+Host renderer (`make gui-png`), pixel-identical to the A500 screen (640 × 256, 16 colours, shown here with doubled line height):
 
-| Chat mit Verlauf | Hilfe (F1) |
+| Chat with history | Help (F1) |
 |---|---|
-| ![Chat mit Verlauf](docs/img/gui-history.png) | ![Hilfe](docs/img/gui-help.png) |
+| ![Chat with history](docs/img/gui-history.png) | ![Help](docs/img/gui-help.png) |
 
-| Chat mit Ungelesen-Pillen | Emojis (16 × 8 Pixel, 16 Farben) |
+| Chat with unread pills | Emojis (16 × 8 pixels, 16 colours) |
 |---|---|
 | ![Chat](docs/img/gui-idle.png) | ![Emojis](docs/img/gui-emoji.png) |
 
-Dasselbe Programm in FS-UAE unter Kickstart 1.3 (Offline-Demo `make run-gui`):
+The same program in FS-UAE under Kickstart 1.3 (offline demo `make run-gui`):
 
 ![Tachyon in FS-UAE](docs/img/fsuae-gui.png)
 
 
-| Was | Stand | Belege |
+| What | Status | Evidence |
 |---|---|---|
-| Kryptografie auf dem 68000 (Phase 2) | X25519-Leiter **7,71 s**, Schlüsselpaar (Comb) 3,1 s, XEdDSA-Prüfung 9,4 s, Signatur 7,8 s, RSA-2048-Verifikation 7,7 s, SHA-256 9,9 KB/s, AES-256-GCM 5,6 KB/s CPU / **11 KB/s mit Blitter+Copper** – alles asm, bitidentisch zu den C-Referenzen, RFC-/Go-/libsignal-Vektoren | BENCHMARKS.md 1–13, 20, CUSTOM-CHIPS.md, X25519-PLAN.md |
-| Netzwerk (Phase 3) | DNS, TCP (TheWire13 `bsdsocket.library` unter Kickstart 1.3, A2065 auf slirp), **TLS 1.3** mit Pin-Menge, Zertifikatscache und RSA-PSS, WebSocket | NETWORK.md, PROTOCOL.md 7, BENCHMARKS.md 14–18 |
-| WhatsApp-Verbindung (Phase 4) | Noise XX bitgenau zu whatsmeow, binäres XML/Protobuf, **QR-Pairing vom Bildschirm**, Identität, persistente Zugangsdaten, Login, Prekey-Upload, `<active/>`, Bestätigungen, zlib-Frames | PROTOCOL.md 6, 11; UI.md; BENCHMARKS.md 19–23 |
-| Nachrichten (Phase 5) | **Signal-Sessions** (X3DH beide Rollen, Double Ratchet) bitgenau zu libsignal, `<message>`/`<enc>` senden und entschlüsseln, Quittungen wie whatsmeow, Sitzungsdatensatz mit SHA-256; Empfang in gleicher Richtung **0,4 s**, nach Richtungswechsel 11–13 s (eine X25519-Leiter, die Sendehälfte des Ratchet-Schritts wird im Leerlauf nachgeholt); eigene Telefon-Nachrichten (DeviceSentMessage) landen im Zielchat; Medien als Platzhalter (`<BILD>`, `<SPRACHNACHRICHT>` …); Prekey-Nachschub im Leerlauf; Gruppen und Medien noch nicht | SIGNAL.md; `make signal-test`, `make pair-sim` (Szenario E) |
-| **Programmstart → eingeloggt** | **≈ 48 s** (am ersten Tag noch 122 s): vor dem Connect wird nichts mehr gerechnet, die Verbindung selbst dauert 43 s (TLS 20 s, Noise 20 s) – drei X25519-Leitern mit frischem Server-Ephemeral, RSA-PSS, HKDF/GCM; der Verlauf von Platte steht schon vorher (60–100 ms) | BENCHMARKS.md 21–27 |
-| Serverlimits | TLS-Flight 60 s, WebSocket-Leerlauf 10 s, per Pong-Herzschlag beliebig verlängerbar; keine TLS-Tickets vom Server | PROTOCOL.md 8 |
-| Speicher | Stack + Client brauchen 2 MiB Fast, davon bleiben im Betrieb **≈ 20 KB** frei (Binary 456 KB); die großen Puffer (Empfang, Sitzungen: ≈ 140 KB) liegen im Chip-RAM; 1 MiB bleibt die Benchmark-Maschine | NETWORK.md 6, SIGNAL.md 2.5 |
-| Oberfläche, Verlauf, Ton (Phase 6) | **Chat-GUI live seit Lauf 15** (`ui/gui.c`: 640 × 256, 16 Farben, Sprechblasen, Ungelesen-Pillen, Maus und Tastatur, fadender Cursor, Logo), **eigener Verlauf auf Platte** (`proto/store.c`: Chatsätze mit Nummer/LID/Name + Append-Log, Laden < 0,1 s, „Alle Chats löschen, Namen bleiben“), **Benachrichtigungston** über `audio.device` (8SVX, Kickstart 1.3), **Emojis** als 16 × 8-Glyphen in 16 Farben (CC0-Set, ≈ 60 Zeichen, unbekannte als Platzhalter). Der History-Bootstrap des Telefons wurde gebaut, offline gemessen (58 s für 144 KB) und **auf Nutzerentscheidung wieder entfernt** | UI.md, STORE.md, SIGNAL.md 7; `make gui-test`, `make run-gui`, `make store-test` |
-| Offline-Tests | 25 Host-Testprogramme (ASan/UBSan), Pairing-/Chat-Simulator (361 Prüfungen, libsignal entschlüsselt unsere Nachricht, 170-KB-Offline-Stapel mit 40-KB- und 200-KB-Frame nachgestellt), alle Vektoren unter vamos und FS-UAE; Live-Versuche nach der Taktregel in PROTOCOL.md 11 | `make host-test`, `make pair-sim`, `make vamos` |
+| Cryptography on the 68000 (phase 2) | X25519 ladder **7.71 s**, key pair (comb) 3.1 s, XEdDSA verification 9.4 s, signature 7.8 s, RSA-2048 verification 7.7 s, SHA-256 9.9 KB/s, AES-256-GCM 5.6 KB/s CPU / **11 KB/s with Blitter+Copper** – all asm, bit-identical to the C references, RFC/Go/libsignal vectors | BENCHMARKS.md 1–13, 20, CUSTOM-CHIPS.md, X25519-PLAN.md |
+| Network (phase 3) | DNS, TCP (TheWire13 `bsdsocket.library` under Kickstart 1.3, A2065 on slirp), **TLS 1.3** with pin set, certificate cache and RSA-PSS, WebSocket | NETWORK.md, PROTOCOL.md 7, BENCHMARKS.md 14–18 |
+| WhatsApp connection (phase 4) | Noise XX bit-exact to whatsmeow, binary XML/protobuf, **QR pairing from the screen**, identity, persistent credentials, login, prekey upload, `<active/>`, acknowledgements, zlib frames | PROTOCOL.md 6, 11; UI.md; BENCHMARKS.md 19–23 |
+| Messages (phase 5) | **Signal sessions** (X3DH both roles, Double Ratchet) bit-exact to libsignal, send and decrypt `<message>`/`<enc>`, receipts like whatsmeow, session record with SHA-256; receiving in the same direction **0.4 s**, after a direction change 11–13 s (one X25519 ladder, the send half of the ratchet step is caught up during idle time); the phone's own messages (DeviceSentMessage) land in the target chat; media as placeholders (`<BILD>`, `<SPRACHNACHRICHT>` …); prekey replenishment during idle time; groups and media not yet | SIGNAL.md; `make signal-test`, `make pair-sim` (scenario E) |
+| **Program start → logged in** | **≈ 48 s** (122 s on the first day): nothing is computed before the connect any more, the connection itself takes 43 s (TLS 20 s, Noise 20 s) – three X25519 ladders with a fresh server ephemeral, RSA-PSS, HKDF/GCM; the history from disk is already there beforehand (60–100 ms) | BENCHMARKS.md 21–27 |
+| Server limits | TLS flight 60 s, WebSocket idle time 10 s, extendable indefinitely by a pong heartbeat; no TLS tickets from the server | PROTOCOL.md 8 |
+| Memory | Stack + client need 2 MiB Fast, of which **≈ 20 KB** stay free in operation (binary 456 KB); the large buffers (receive, sessions: ≈ 140 KB) live in Chip RAM; 1 MiB remains the benchmark machine | NETWORK.md 6, SIGNAL.md 2.5 |
+| Interface, history, sound (phase 6) | **Chat GUI live since run 15** (`ui/gui.c`: 640 × 256, 16 colours, speech bubbles, unread pills, mouse and keyboard, fading cursor, logo), **own history on disk** (`proto/store.c`: chat records with number/LID/name + append log, loading < 0.1 s, "Alle Chats löschen, Namen bleiben" ("delete all chats, names stay")), **notification sound** via `audio.device` (8SVX, Kickstart 1.3), **emojis** as 16 × 8 glyphs in 16 colours (CC0 set, ≈ 60 characters, unknown ones as placeholders). The phone's history bootstrap was built, measured offline (58 s for 144 KB) and **removed again on the user's decision** | UI.md, STORE.md, SIGNAL.md 7; `make gui-test`, `make run-gui`, `make store-test` |
+| Offline tests | 25 host test programs (ASan/UBSan), pairing/chat simulator (361 checks, libsignal decrypts our message, 170 KB offline batch with 40 KB and 200 KB frames reproduced), all vectors under vamos and FS-UAE; live attempts follow the pacing rule in PROTOCOL.md 11 | `make host-test`, `make pair-sim`, `make vamos` |
 
-Erreicht (SIGNAL.md 6, Versuch 4, 2026-11-27 22:2x): **der erste Text vom emulierten A500 ist auf dem Telefon angekommen** – Login 60,4 s nach Programmstart, X3DH 64,2 s, `<message>` bei 128,8 s, Server-Ack bei 129,3 s, Text im Selbst-Chat des Telefons bestätigt. Versuch 8 (2026-11-28): 22 Minuten online, Offline-Stapel samt 166-KB-History-Frame verarbeitet, eine Offline-Nachricht entschlüsselt, vier in der A500-GUI getippte Zeilen auf dem Telefon angekommen (blaue Haken). Versuch 14 (2026-11-28, 15:0x): **zwölf Nachrichten vom Telefon und einem Kontakt auf dem A500 entschlüsselt und angezeigt** (erste Nachricht 26,6 s Ratchet-Schritt, weitere 0,4 s, X3DH als Responder 70 s) – Text in beide Richtungen, Ende zu Ende. Läufe 15–30 (2026-11-28, 15:1x–20:4x): **Chat in der eingebauten Oberfläche** – Nachrichten vom Telefon erscheinen 0,4 s nach Empfang als Sprechblase (mit Ton), getippte Zeilen gehen mit Server-Ack in 0,5–4 s raus, der Verlauf kommt in 0,1 s von Platte, Emojis werden gezeichnet, der eigene Verlauf überlebt Neustarts. Lauf 30: 10 Minuten am Stück, 8 gesendet, 12 empfangen, 12 Töne, 20 KB Fast frei; die Einfrierer der Läufe 28/29 (Leerlaufschleife ohne Arbeit bei vollem Prekey-Satz) sind behoben. Noch nicht: Gruppen (Sender Keys), Medien, Wiederverbindung nach Abbruch, echte Hardware (FS-UAE ist zyklengenau, eine Bestätigung auf dem A500 steht aus).
+Achieved (SIGNAL.md 6, attempt 4, 2026-11-27 22:2x): **the first text from the emulated A500 arrived on the phone** – login 60.4 s after program start, X3DH 64.2 s, `<message>` at 128.8 s, server ack at 129.3 s, text confirmed in the phone's self-chat. Attempt 8 (2026-11-28): 22 minutes online, offline batch including the 166 KB history frame processed, one offline message decrypted, four lines typed in the A500 GUI arrived on the phone (blue ticks). Attempt 14 (2026-11-28, 15:0x): **twelve messages from the phone and a contact decrypted and displayed on the A500** (first message 26.6 s ratchet step, further ones 0.4 s, X3DH as responder 70 s) – text in both directions, end-to-end. Runs 15–30 (2026-11-28, 15:1x–20:4x): **chat in the built-in interface** – messages from the phone appear as a speech bubble 0.4 s after receipt (with sound), typed lines go out with a server ack in 0.5–4 s, the history comes from disk in 0.1 s, emojis are drawn, the own history survives restarts. Run 30: 10 minutes straight, 8 sent, 12 received, 12 sounds, 20 KB Fast free; the freezes of runs 28/29 (idle loop without work when the prekey record is full) are fixed. Not yet: groups (sender keys), media, reconnection after a drop, real hardware (FS-UAE is cycle-exact, a confirmation on the A500 is still pending).
 
-**Release (2026-11-29):** `make release` baut eine bootfähige **Installationsdiskette** (`build/release/tachyon-install.adf`): Client, TheWire13, der 1.3-plipbox-Treiber und ein Installer (`SetupTachyon`), der alles in **ein Verzeichnis** `DH0:Tachyon` legt, nach Adapter (plipbox / A2065 / anderer SANA-II-Treiber / FS-UAE), DHCP, Keymap und Uhr fragt und nur die Batchdatei `StartTachyon` schreibt – die Startup-Sequence und das System des Nutzers bleiben unangetastet (`execute DH0:Tachyon/StartTachyon` startet; auf einer leeren Platte holt er die Commodore-Kommandos von der eigenen Workbench-1.3-Diskette, nichts von Commodore liegt bei). Der Client braucht keinen Host mehr: Uhr per `mini_ntp` (SetClock bei Batterieuhr), eigener Zufall aus Maus/Tasten/Paket-Timing mit Seed-Datei, QR-Pairing ohne Zugangsdaten, neue Chats per Rufnummer (F3). In FS-UAE installiert und gebootet (`make release-test`); echte Hardware und plipbox stehen aus. Alles in [docs/RELEASE.md](docs/RELEASE.md).
+**Release (2026-11-29):** `make release` builds a bootable **installer disk** (`build/release/tachyon-install.adf`): the client, TheWire13, the Kickstart 1.3 plipbox driver and an installer (`SetupTachyon`) that puts everything into **one directory** `DH0:Tachyon`, asks for the adapter (plipbox / A2065 / any SANA-II driver / FS-UAE), DHCP, keymap and clock and writes only the batch file `StartTachyon` - the user's Startup-Sequence and system stay untouched (`execute DH0:Tachyon/StartTachyon` starts it; on an empty disk it copies the Commodore commands from the user's own Workbench 1.3 disk, nothing of Commodore's ships). The client no longer needs the host: clock via `mini_ntp` (SetClock with a battery clock), its own entropy from mouse, keys and packet timing with a seed file, QR pairing without credentials, new chats by phone number (F3). Installed and booted in FS-UAE (`make release-test`); real hardware and the plipbox are pending. Details (German): [docs/RELEASE.md](docs/RELEASE.md).
 
-## Ziel und verbindliche Hardware
+## Goal and binding hardware
 
-Ein vollständig nativer WhatsApp-Multi-Device-Client, der echte Nachrichten direkt sendet und empfängt. Alle Protokolle und kryptografischen Operationen laufen lokal.
+A fully native WhatsApp multi-device client that sends and receives real messages directly. All protocols and cryptographic operations run locally.
 
-- Amiga 500, Motorola 68000, 7,09 MHz (PAL), OCS.
-- 512 KiB Chip-RAM + **1 MiB echtes Fast-RAM** (insgesamt 1,5 MiB) als Benchmark-Maschine für die Kryptografie; der Netz-Client mit TCP/IP-Stack setzt **2 MiB Fast-RAM** voraus (docs/NETWORK.md Abschnitt 6).
-- Keine Turbokarte, FPU, MMU, PiStorm, Gateway, Bridge oder externe Kryptografie.
-- Kickstart/Workbench 1.3 als angestrebte Mindestplattform; Kompatibilität prüfen.
-- Netzwerkadapter und Festplatte/CF zulässig; Netzwerkadapter darf keine WhatsApp- oder Kryptografie-Aufgaben übernehmen.
-- Trapdoor-Slow-RAM ist kein Ersatz für echtes Fast-RAM.
+- Amiga 500, Motorola 68000, 7.09 MHz (PAL), OCS.
+- 512 KiB Chip RAM + **1 MiB real Fast RAM** (1.5 MiB in total) as the benchmark machine for the cryptography; the network client with TCP/IP stack requires **2 MiB Fast RAM** (docs/NETWORK.md section 6).
+- No turbo card, FPU, MMU, PiStorm, gateway, bridge or external cryptography.
+- Kickstart/Workbench 1.3 as the targeted minimum platform; verify compatibility.
+- Network adapter and hard disk/CF permitted; the network adapter must not take over any WhatsApp or cryptography tasks.
+- Trapdoor slow RAM is no substitute for real Fast RAM.
 
-## Architektur
+## Architecture
 
 ```text
 Intuition / graphics.library (native GUI)
@@ -70,39 +70,39 @@ TCP/IP / Netzwerkadapter
 WhatsApp-Server
 ```
 
-Die aktuelle Protokollstruktur, unterstützten Cipher-Suites, Endpunkte und Pairing-Verfahren anhand einer funktionierenden Referenzimplementierung verifizieren. Kein Browser, kein JavaScript-Runtime.
+Verify the current protocol structure, supported cipher suites, endpoints and pairing procedures against a working reference implementation. No browser, no JavaScript runtime.
 
-## Referenzen
+## References
 
-| Projekt | Verwendung |
+| Project | Use |
 |---|---|
-| [Whatsmeow](https://github.com/tulir/whatsmeow) | Go-Referenz für Multi-Device, Noise, Pairing, Nachrichten und Synchronisation |
-| [Baileys](https://github.com/WhiskeySockets/Baileys) | Zweite Protokollreferenz, keine Node.js-Portierung |
-| [BearSSL](https://bearssl.org/) | Kompaktes TLS, i15-Arithmetik, AES und Hashes |
-| [Monocypher](https://github.com/LoupVaillant/Monocypher) | Einzelne geeignete kryptografische Primitive |
-| [Nanopb](https://github.com/nanopb/nanopb) | Speicherarmes Protobuf-Parsing |
-| [lwIP](https://github.com/lwip-tcpip/lwip) | Optionaler TCP/IP-Stack |
-| [Roadshow](https://roadshow.apc-tcp.de/) | Amiga-TCP/IP; OS-1.3-Kompatibilität prüfen |
+| [Whatsmeow](https://github.com/tulir/whatsmeow) | Go reference for multi-device, Noise, pairing, messages and synchronisation |
+| [Baileys](https://github.com/WhiskeySockets/Baileys) | Second protocol reference, no Node.js port |
+| [BearSSL](https://bearssl.org/) | Compact TLS, i15 arithmetic, AES and hashes |
+| [Monocypher](https://github.com/LoupVaillant/Monocypher) | Individual suitable cryptographic primitives |
+| [Nanopb](https://github.com/nanopb/nanopb) | Low-memory protobuf parsing |
+| [lwIP](https://github.com/lwip-tcpip/lwip) | Optional TCP/IP stack |
+| [Roadshow](https://roadshow.apc-tcp.de/) | Amiga TCP/IP; verify OS 1.3 compatibility |
 
-Nur benötigte Bestandteile übernehmen. Lizenzen, Versionen und Abhängigkeiten dokumentieren. Keine vollständige Portierung moderner Laufzeitumgebungen.
+Take over only the components that are needed. Document licences, versions and dependencies. No full port of modern runtime environments.
 
-## Motorola 68000 optimieren
+## Optimising the Motorola 68000
 
-Der 68000 verfügt über acht 32-Bit-Datenregister, acht Adressregister, einen 16-Bit-Datenbus, native 16×16→32-Bit-Multiplikation, aber keine native 32×32-Bit-Multiplikation und keinen Instruktionscache.
+The 68000 has eight 32-bit data registers, eight address registers, a 16-bit data bus, native 16×16→32-bit multiplication, but no native 32×32-bit multiplication and no instruction cache.
 
-- 15- und 16-Bit-Limbs sowie alternative Radix-Darstellungen vergleichen.
-- MULU.W, ADDX, Registeroptimierung, Schleifenentrollung und spezialisierte modulare Reduktion einsetzen.
-- Comba-Multiplikation untersuchen; Karatsuba nur bei messbarem Vorteil.
-- Divisionen, unnötige Speicherzugriffe, Kopien und Funktionsaufrufe vermeiden.
-- Big-Endian berücksichtigen; ausschließlich 68000-kompatible Instruktionen.
-- Geheimnisabhängige Laufzeiten und Speicherzugriffe vermeiden; auch operandabhängige MULU-Laufzeiten berücksichtigen.
-- Keine Veränderung mathematischer Definitionen oder Sicherheitsparameter.
+- Compare 15- and 16-bit limbs as well as alternative radix representations.
+- Use MULU.W, ADDX, register optimisation, loop unrolling and specialised modular reduction.
+- Investigate Comba multiplication; Karatsuba only with a measurable advantage.
+- Avoid divisions, unnecessary memory accesses, copies and function calls.
+- Account for big-endian; 68000-compatible instructions only.
+- Avoid secret-dependent run times and memory accesses; also account for operand-dependent MULU run times.
+- No changes to mathematical definitions or security parameters.
 
-## Custom-Chips als experimentelle Coprozessoren
+## Custom chips as experimental coprocessors
 
 ### Agnus / Blitter
 
-Drei 16-Bit-Eingänge A/B/C, Ausgang D, DMA, A/B-Shifter, Maskierung, auf-/absteigende Verarbeitung und alle 256 booleschen Funktionen. Kein nativer Addierer mit Carry-Propagation und keine Multiplikation.
+Three 16-bit inputs A/B/C, output D, DMA, A/B shifter, masking, ascending/descending processing and all 256 Boolean functions. No native adder with carry propagation and no multiplication.
 
 | Operation | Minterm |
 |---|---|
@@ -121,17 +121,17 @@ SUM   = A ^ B ^ C;
 CARRY = (A & B) | (A & C) | (B & C);
 ```
 
-Forschungsansätze:
+Research approaches:
 
-- AES: Bitslicing/Fixslicing, boolesche S-Box, XOR, MixColumns, mehrere unabhängige Blöcke.
-- SHA-256: Choose/Majority, XOR, Shifts, unabhängige Hashzustände; serielle Runden und Additionen beachten.
-- GHASH: Carryless-Multiplikation und XOR-Polynomreduktion.
-- ChaCha20 (falls benötigt): hybride ARX-Operationen.
-- X25519: experimentelle bitsliced Arithmetik gegen native Limb-Arithmetik testen; geringe Erfolgsaussicht bei einzelnen Handshakes.
+- AES: bitslicing/fixslicing, Boolean S-box, XOR, MixColumns, several independent blocks.
+- SHA-256: Choose/Majority, XOR, shifts, independent hash states; mind the serial rounds and additions.
+- GHASH: carryless multiplication and XOR polynomial reduction.
+- ChaCha20 (if needed): hybrid ARX operations.
+- X25519: test experimental bitsliced arithmetic against native limb arithmetic; low prospects of success for single handshakes.
 
 ### Copper
 
-MOVE, WAIT und SKIP. Vorbereitete Blitter-Registersequenzen und verkettete Operationen untersuchen. COPCON, Registerbeschränkungen, DMA-Synchronisation und Betriebssystem-Koexistenz beachten. Kein universeller Prozessor.
+MOVE, WAIT and SKIP. Investigate prepared Blitter register sequences and chained operations. Mind COPCON, register restrictions, DMA synchronisation and coexistence with the operating system. Not a universal processor.
 
 ```text
 68000: X25519, Additionen, Netzwerk     Agnus: Copper → Blitter
@@ -139,118 +139,118 @@ MOVE, WAIT und SKIP. Vorbereitete Blitter-Registersequenzen und verkettete Opera
           1 MiB Fast-RAM                    512 KiB Chip-RAM
 ```
 
-CPU möglichst im echten Fast-RAM arbeiten lassen, Blitter parallel im Chip-RAM. Blitter kann Fast-RAM nicht adressieren. Alle Kopier-, Setup-, Warte- und Synchronisationskosten messen. Bildschirm-DMA während Handshakes optional reduzieren. Blitter-Beschleunigung ist eine Hypothese, kein bewiesener Vorteil.
+Let the CPU work in real Fast RAM wherever possible, with the Blitter in parallel in Chip RAM. The Blitter cannot address Fast RAM. Measure all copy, setup, wait and synchronisation costs. Optionally reduce screen DMA during handshakes. Blitter acceleration is a hypothesis, not a proven advantage.
 
-### Weitere Chips
+### Other chips
 
-- Denise: Bitplanes und Anzeige, keine allgemeine Arithmetik.
-- Paula: Audio-DMA, serielle Schnittstelle, Interrupts, Benachrichtigungen und spätere Audioausgabe.
-- CIA: Timer, Benchmark-Zeitmessung und mögliche Entropieerfassung. Timer allein sind keine sichere Zufallsquelle.
+- Denise: bitplanes and display, no general arithmetic.
+- Paula: audio DMA, serial interface, interrupts, notifications and later audio output.
+- CIA: timers, benchmark timing and possible entropy collection. Timers alone are not a secure source of randomness.
 
-## Kryptografische Anforderungen
+## Cryptographic requirements
 
-Aktuellen Bedarf anhand des Protokolls bestimmen:
+Determine the current needs from the protocol:
 
-- X25519 und Curve25519-Feldarithmetik, Signal-kompatible Signaturen.
-- AES-128/256, AES-GCM, gegebenenfalls AES-CBC, GHASH.
-- SHA-256, gegebenenfalls SHA-512, HMAC, HKDF.
-- Noise, Signal Double Ratchet, Gruppenschlüsselverwaltung.
-- TLS mit vollständiger Zertifikats- und Hostnamenvalidierung, passende Vertrauensanker und verlässliche Uhrzeit.
-- Kryptografisch sicherer DRBG mit nachweislich ausreichender Entropie.
+- X25519 and Curve25519 field arithmetic, Signal-compatible signatures.
+- AES-128/256, AES-GCM, possibly AES-CBC, GHASH.
+- SHA-256, possibly SHA-512, HMAC, HKDF.
+- Noise, Signal Double Ratchet, group key management.
+- TLS with full certificate and hostname validation, suitable trust anchors and a reliable clock.
+- Cryptographically secure DRBG with demonstrably sufficient entropy.
 
-Historischer Ausgangspunkt für den Noise-Handshake: `Noise_XX_25519_AESGCM_SHA256`; aktuelle Gültigkeit prüfen. Keine deaktivierte Zertifikatsvalidierung, Nonce-Wiederverwendung oder unsicheren Zufallszahlen. Persistente Schlüssel und Ratchet-Zustände absturzsicher behandeln. Standardisierte und interoperable Testvektoren verwenden.
+Historical starting point for the Noise handshake: `Noise_XX_25519_AESGCM_SHA256`; verify its current validity. No disabled certificate validation, nonce reuse or insecure random numbers. Handle persistent keys and ratchet states in a crash-safe way. Use standardised and interoperable test vectors.
 
-## Vorläufiges Speicherbudget
+## Provisional memory budget
 
-| Chip-RAM | KiB |
+| Chip RAM | KiB |
 |---|---:|
-| OS/Systemstrukturen | 192 |
-| Bildschirm/GUI | 64 |
-| Blitter-Arbeitsbereich | 96 |
-| DMA/I/O-Puffer | 32 |
+| OS/system structures | 192 |
+| Screen/GUI | 64 |
+| Blitter work area | 96 |
+| DMA/I/O buffers | 32 |
 | Reserve | 128 |
-| **Summe** | **512** |
+| **Total** | **512** |
 
-| Fast-RAM | KiB |
+| Fast RAM | KiB |
 |---|---:|
-| Programmcode | 192 |
-| Netzwerk/TLS | 160 |
-| Kryptografie/Signal | 160 |
+| Program code | 192 |
+| Network/TLS | 160 |
+| Cryptography/Signal | 160 |
 | WhatsApp Core | 128 |
-| Protokollpuffer | 96 |
-| Kontakte/Nachrichten | 96 |
-| Stack/Heap | 64 |
+| Protocol buffers | 96 |
+| Contacts/messages | 96 |
+| Stack/heap | 64 |
 | Reserve | 128 |
-| **Summe** | **1024** |
+| **Total** | **1024** |
 
-Budgets sind ungemessene Ziele. Tatsächlichen OS- und Stackverbrauch, Fragmentierung sowie Spitzenbedarf messen. Streaming-Parsing, Streaming-Dekompression, statische Pools, wiederverwendbare Puffer, begrenzte Nachrichten- und Mediengrößen sowie bedarfsgerechtes Nachladen vom Datenträger nutzen. Große Synchronisationspakete niemals unkontrolliert komplett laden.
+Budgets are unmeasured targets. Measure actual OS and stack usage, fragmentation and peak demand. Use streaming parsing, streaming decompression, static pools, reusable buffers, bounded message and media sizes and on-demand reloading from the storage medium. Never load large synchronisation packets completely and uncontrolled.
 
-## Benutzeroberfläche und Funktionen
+## User interface and features
 
-Native Intuition/graphics.library, bevorzugt 640×256 PAL in vier Farben. Kontaktliste, Chatfenster, Texteingabe, Senden, Status, ungelesene Nachrichten, scrollbarer Verlauf. Netzwerk und Kryptografie dürfen die GUI nicht dauerhaft blockieren.
+Native Intuition/graphics.library, preferably 640×256 PAL in four colours. Contact list, chat window, text input, sending, status, unread messages, scrollable history. Network and cryptography must not block the GUI permanently.
 
-- **Client-Oberfläche (`ui/gui.c`, docs/UI.md), seit Lauf 15 live:** 640×256 in 16 Farben, Chatliste mit Ungelesen-Pillen (Name, sonst Nummer), abgerundete Sprechblasen mit Spitze, Zeitstempel und Lesehaken, zweizeilige Eingabe mit Umlauten und fadendem Cursor (Palettenanimation, keine Bitplane-Schreibzugriffe), Maus und Cursortasten (RAWKEY, weil Kickstart 1.3 VANILLAKEY die Pfeile schluckt), Hilfe mit „Alle Chats löschen (Namen bleiben)“; Nachrichtenspeicher 48 KiB, eigener Textrenderer direkt in die Bitplanes, nur geänderte Bereiche werden gezeichnet; Host-Renderer und Test (`make gui-test`, `make gui-png`), Amiga-Demo (`make run-gui`). In der A500-Probe (`make run-chat`): Verbindungszustand, Selbst-Chat und Partner, gesendete und empfangene Texte mit Server-Ack/Quittungen, Uhr nach der Serverzeit, Verlauf von Platte, Ton bei Empfang, 40-ms-Empfangsscheiben, solange die Eingabe den Fokus hat.
+- **Client interface (`ui/gui.c`, docs/UI.md), live since run 15:** 640×256 in 16 colours, chat list with unread pills (name, else number), rounded speech bubbles with a tip, timestamps and read ticks, two-line input with umlauts and a fading cursor (palette animation, no bitplane writes), mouse and cursor keys (RAWKEY, because Kickstart 1.3 VANILLAKEY swallows the arrow keys), help with "Alle Chats löschen (Namen bleiben)" ("delete all chats, names stay"); message store 48 KiB, own text renderer directly into the bitplanes, only changed areas are drawn; host renderer and test (`make gui-test`, `make gui-png`), Amiga demo (`make run-gui`). In the A500 probe (`make run-chat`): connection state, self-chat and partner, sent and received texts with server ack/receipts, clock from the server time, history from disk, sound on receipt, 40 ms receive slices while the input has focus.
 
-Version 1.0: ✅ direkte Verbindung, ✅ QR-Pairing als verknüpftes Gerät, ✅ persistente Identität, ⬜ Wiederverbindung, ✅ Text senden/empfangen, ✅ E2EE, ✅ Kontakte (Namen aus Pushname/Adressbuch), ⬜ Gruppen, ✅ lokale Historie, ✅ Lesebestätigungen.
+Version 1.0: ✅ direct connection, ✅ QR pairing as a linked device, ✅ persistent identity, ⬜ reconnection, ✅ send/receive text, ✅ E2EE, ✅ contacts (names from pushname/address book), ⬜ groups, ✅ local history, ✅ read receipts.
 
-Später: ✅ Emoji-Bitmaps (16 × 8, 16 Farben), ✅ Benachrichtigungston über Paula (`audio.device`), ⬜ Bilder in 32 Farben/HAM6 (ggf. eigener Bildschirm), IFF/ILBM, Sprachnachrichten. Keine Priorität für Telefonie, Video oder vollständige historische Mediensynchronisation.
+Later: ✅ emoji bitmaps (16 × 8, 16 colours), ✅ notification sound via Paula (`audio.device`), ⬜ images in 32 colours/HAM6 (possibly own screen), IFF/ILBM, voice messages. No priority for telephony, video or full historical media synchronisation.
 
-## Entwicklungsumgebung
+## Development environment
 
-C und Motorola-68000-Assembler; VBCC oder m68k-amigaos-gcc, VASM, native Amiga-Hunk-Binaries. Cross-Compilation auf macOS/Linux/Windows. WinUAE oder vergleichbare zyklusgenaue Emulation; abschließend reale Hardware. Automatisierte Tests und Git. Compileroptionen und Disassembly auf 68000-Kompatibilität prüfen.
+C and Motorola 68000 assembler; VBCC or m68k-amigaos-gcc, VASM, native Amiga Hunk binaries. Cross-compilation on macOS/Linux/Windows. WinUAE or comparable cycle-exact emulation; finally real hardware. Automated tests and Git. Check compiler options and disassembly for 68000 compatibility.
 
-## Teilprojekt AmigaCrypto
+## Subproject AmigaCrypto
 
-Backends `CPU000` (optimierte CPU), `BLITTER` (experimentell) und `HYBRID` (CPU/Copper/Blitter). Immer das schnellste nachweislich korrekte und sichere Backend wählen. Hardwarebeschleunigung ist kein Selbstzweck.
+Backends `CPU000` (optimised CPU), `BLITTER` (experimental) and `HYBRID` (CPU/Copper/Blitter). Always choose the fastest demonstrably correct and secure backend. Hardware acceleration is not an end in itself.
 
-## Teilprojekt WhatsBench
+## Subproject WhatsBench
 
-| Messgröße | Einheit |
+| Metric | Unit |
 |---|---|
-| X25519 | ms/Operation |
-| AES-128/256, SHA-256/512, GHASH | Bytes/s |
-| HMAC | Operationen/s |
-| HKDF | ms/Operation |
-| TLS- und Noise-Handshake | Gesamtdauer |
+| X25519 | ms/operation |
+| AES-128/256, SHA-256/512, GHASH | bytes/s |
+| HMAC | operations/s |
+| HKDF | ms/operation |
+| TLS and Noise handshake | total duration |
 
-Zusätzlich Taktzyklen, Chip-/Fast-RAM-Spitzen, Stack, Blitter-Auslastung, Kopierkosten, Bildschirm-DMA, CPU/Blitter-Parallelität, Kaltstart, Wiederverbindung messen. Kleine Nachrichten und große Blöcke getrennt benchmarken. CPU-only als Baseline. Kryptografische Ergebnisse vor jedem Performancevergleich validieren. Tests auf echter Hardware wiederholen.
+Additionally measure clock cycles, Chip/Fast RAM peaks, stack, Blitter utilisation, copy costs, screen DMA, CPU/Blitter parallelism, cold start, reconnection. Benchmark small messages and large blocks separately. CPU-only as the baseline. Validate cryptographic results before any performance comparison. Repeat tests on real hardware.
 
-## Entwicklungsphasen
+## Development phases
 
-1. **Recherche:** aktuelles Protokoll, Multi-Device, Kryptografie, Zeitlimits, Netzwerkstack, sichere Entropie, Lizenzen. ✅ (docs/PROTOCOL.md, RNG.md)
-2. **Kryptografie:** portable Referenz, X25519-Benchmark, 68000-Optimierung, AES/SHA/GHASH, Blitter/Copper-Experimente, Testvektoren. ✅ (BENCHMARKS.md, CUSTOM-CHIPS.md)
-3. **Netzwerk:** TCP/IP, DNS, TLS, Zertifikatsprüfung, WebSocket, Speicher- und Laufzeitmessung. ✅ (NETWORK.md)
-4. **WhatsApp-Verbindung:** binäres Protokoll, Noise, QR-Pairing, Identität, persistente Sitzung, Wiederverbindung. ✅ Pairing und Login laufen (PROTOCOL.md 11); Wiederverbindung im Fehlerfall ist noch Sache des Clients.
-5. **E2EE:** Signal-Sitzungen, Schlüsselverwaltung, Double Ratchet, erste echte gesendete und empfangene Textnachricht. ✅ gesendet (Versuch 4/8), empfangen und angezeigt (Versuch 14, SIGNAL.md 6)
-6. **GUI:** Intuition, Kontakte, Chats, Gruppen, Verlauf, Benachrichtigungen. ✅ bis auf Gruppen (UI.md, STORE.md; Läufe 15–30)
-7. **Optimierung:** Speicher, Handshake-Laufzeit, CPU-Auslastung, Backend-Auswahl, Dauerbetrieb, Absturzsicherheit und Schlüsselablage.
+1. **Research:** current protocol, multi-device, cryptography, time limits, network stack, secure entropy, licences. ✅ (docs/PROTOCOL.md, RNG.md)
+2. **Cryptography:** portable reference, X25519 benchmark, 68000 optimisation, AES/SHA/GHASH, Blitter/Copper experiments, test vectors. ✅ (BENCHMARKS.md, CUSTOM-CHIPS.md)
+3. **Network:** TCP/IP, DNS, TLS, certificate verification, WebSocket, memory and run-time measurement. ✅ (NETWORK.md)
+4. **WhatsApp connection:** binary protocol, Noise, QR pairing, identity, persistent session, reconnection. ✅ Pairing and login work (PROTOCOL.md 11); reconnection after an error is still up to the client.
+5. **E2EE:** Signal sessions, key management, Double Ratchet, first real sent and received text message. ✅ sent (attempt 4/8), received and displayed (attempt 14, SIGNAL.md 6)
+6. **GUI:** Intuition, contacts, chats, groups, history, notifications. ✅ except groups (UI.md, STORE.md; runs 15–30)
+7. **Optimisation:** memory, handshake run time, CPU load, backend selection, continuous operation, crash safety and key storage.
 
-## Risiken und offene Fragen
+## Risks and open questions
 
-- Kein offiziell unterstütztes allgemeines WhatsApp-Client-Protokoll; Änderungen und Kontoeinschränkungen möglich.
-- ~~68000 könnte serverseitige Handshake-Zeitlimits überschreiten.~~ Gemessen (docs/PROTOCOL.md Abschnitt 8): TLS 60 s, WebSocket-Leerlauf 10 s, per Pong-Herzschlag unbegrenzt verlängerbar (120 s geprüft). Herzschlag eingebaut (`CRYPTO_YIELD()` in X25519/Ed25519/RSA, `crypto/ref/heartbeat.c`) und mit unserem WebSocket/Noise-Stack gegen den Server bestätigt: 30 s Rechenpause, 7 Pongs, Handshake angenommen (Abschnitt 9).
-- **TLS-Plan geändert (2026-11-27):** der Server wählt RSA-Schlüsseltransport, vollendet ihn aber für keinen Client (`decrypt_error`, auch OpenSSL/LibreSSL/Go). Der A500 geht über TLS 1.3 mit X25519 und RSA-PSS-Zertifikat – 1 X25519 online plus RSA-Prüfungen, kein P-256 (docs/PROTOCOL.md Abschnitt 7). Der TLS-1.3-Client (`crypto/ref/tls13.c`) ist geschrieben, gegen Go geprüft und wird vom Server angenommen (`make wa-probe`: eigener Stack von TCP aufwärts).
-- **Netzwerk läuft (2026-11-27):** `net/bsdsock_io.c` über TheWire13s `bsdsocket.library` (Kickstart 1.3), FS-UAE mit emulierter A2065 auf slirp. Der emulierte A500 baut die komplette Verbindung selbst auf: DNS, TCP, TLS 1.3 (31,8 s), WebSocket, Noise XX mit Herzschlag (51,8 s, 12 Pongs) – `RESULT: handshake ACCEPTED by web.whatsapp.com` (docs/NETWORK.md, BENCHMARKS.md Schritt 17). Dafür nötig: eigene `utility.library` für 1.3 und der SANA-II-Wrapper `a2065fix.device`. Mit den drei X25519-Schlüsselpaaren vor dem Connect und dem Fingerabdruck-Cache für WhatsApps Noise-Zwischenzertifikat (PROTOCOL.md 6) schrumpft das Verbindungsfenster auf 78 s, Noise auf 40,1 s (Schritt 18). Speicher: mit 1 MiB Fast bleiben nach Stack und Probe 872 Bytes Fast frei, mit 2 MiB 190 KiB Fast + 447 KiB Chip – der Netz-Client setzt deshalb 2 MiB Fast voraus (NETWORK.md Abschnitt 6). DHCP über slirp getestet (`NET_DHCP=1`): zwei Umläufe, `IP: 10.0.2.15 (DHCP)`, Handshake wie statisch.
-- **Pairing läuft (2026-11-27):** der emulierte A500 meldet sich als verknüpftes Gerät an (PROTOCOL.md Abschnitt 11, `proto/identity.c`, `clientpayload.c`, `pairing.c`, `creds.c`): Identität mit XEdDSA-signiertem Prekey, Registrierungs-Payload byteidentisch zu whatsmeow, QR-Code V11 auf dem Hires-Schirm (61 × 61 Module à 6 × 3 Pixel), vom Telefon aus dem FS-UAE-Fenster gescannt; `pair-success` geprüft (HMAC + Account-Signatur 11,3 s), Geräte-Signatur 7,8 s, `pair-device-sign` angenommen, 515-Neustart – `RESULT: PAIRED and LOGGED IN`, Zugangsdaten in `tachyon.creds` (BENCHMARKS.md Schritt 19). Host und A500 sind beim ersten Versuch gepaart, das Telefon führt den A500 als „Firefox (Amiga 500)“; Live-Versuche nach der Taktregel in PROTOCOL.md 11.
-- **Login-Verbindung 76 s → 43 s, Start → eingeloggt 122 s → 47 s (2026-11-27 abends):** TLS-Zertifikatscache als Datei, Cache für beide Noise-Zertifikate, schnellere Leiter (7,71 s), Noise `es` mit dem gespeicherten Server-Static vorab, Schlüsselpaare, `es` und Prekeys im Leerlauf nach dem Login für den nächsten Start (BENCHMARKS.md 20–23, PROTOCOL.md 6). Der Server schickt keine TLS-Tickets; was bleibt, sind drei X25519-Leitern mit frischem Server-Ephemeral – weniger geht nur mit Protokollwechsel.
-- ~~Blitter-Setup und Speichertransfers könnten jeden Geschwindigkeitsvorteil aufheben.~~ Gemessen (CUSTOM-CHIPS.md): bit-sliced AES auf Blitter + Copper liefert so viel wie die CPU, beide zusammen das Doppelte (AES-256-GCM 11 KB/s statt 5,6) – für den Medienpfad; für Kurvenarithmetik ohne Addierer rund 100× zu langsam, verworfen. Für den Verbindungsaufbau ist AES ohne Belang.
-- ~~1,5 MiB RAM könnten für Synchronisation oder TLS nicht genügen.~~ Gemessen (NETWORK.md 6): TLS/Noise/Pairing laufen mit 1 MiB Fast, aber mit 872 Bytes Reserve; der Client setzt 2 MiB Fast voraus. Große Servernachrichten (170 KB Offline-Stapel) werden verworfen statt geladen; Streaming-Verarbeitung ist Sache der Signal-Schicht.
-- ~~Netzwerkstack und Kickstart 1.3 sind noch nicht auf Kompatibilität geprüft.~~ TheWire13 läuft unter 1.3 mit eigener `utility.library` und dem SANA-II-Wrapper `a2065fix.device` (NETWORK.md); AmiTCP/Roadshow nicht geprüft.
-- Sichere Entropie (docs/RNG.md: Pool + HMAC_DRBG, Seed-Datei), Uhrzeit (Host-Zeit, später NTP) und Schlüsselablage (Dateien auf `SYS:`, später `ENVARC:`; private Ephemeral-Schlüssel des nächsten Starts liegen neben der Identität) sind gelöst genug für die Probe, nicht für den Client; Speicherisolation gibt es auf dem 68000 nicht.
-- Erfolgreiche Kryptografie-Benchmarks garantieren keinen funktionierenden WhatsApp-Client – aber Login, Signal-Sessions und GUI laufen; offen sind Gruppen, Medien, Wiederverbindung und die Fast-RAM-Reserve (≈ 20 KB).
-- Echte Hardware: alle Zahlen stammen aus FS-UAE (zyklengenau); die Bestätigung auf einem A500 steht aus, besonders für Blitter-/Copper-Timing.
+- No officially supported general WhatsApp client protocol; changes and account restrictions possible.
+- ~~The 68000 might exceed server-side handshake time limits.~~ Measured (docs/PROTOCOL.md section 8): TLS 60 s, WebSocket idle time 10 s, extendable indefinitely by a pong heartbeat (120 s verified). Heartbeat built in (`CRYPTO_YIELD()` in X25519/Ed25519/RSA, `crypto/ref/heartbeat.c`) and confirmed against the server with our WebSocket/Noise stack: 30 s compute pause, 7 pongs, handshake accepted (section 9).
+- **TLS plan changed (2026-11-27):** the server selects RSA key transport but completes it for no client (`decrypt_error`, also OpenSSL/LibreSSL/Go). The A500 goes via TLS 1.3 with X25519 and an RSA-PSS certificate – 1 X25519 online plus RSA verifications, no P-256 (docs/PROTOCOL.md section 7). The TLS 1.3 client (`crypto/ref/tls13.c`) is written, checked against Go and accepted by the server (`make wa-probe`: own stack from TCP upward).
+- **Network works (2026-11-27):** `net/bsdsock_io.c` over TheWire13's `bsdsocket.library` (Kickstart 1.3), FS-UAE with an emulated A2065 on slirp. The emulated A500 builds the complete connection itself: DNS, TCP, TLS 1.3 (31.8 s), WebSocket, Noise XX with heartbeat (51.8 s, 12 pongs) – `RESULT: handshake ACCEPTED by web.whatsapp.com` (docs/NETWORK.md, BENCHMARKS.md step 17). Required for this: its own `utility.library` for 1.3 and the SANA-II wrapper `a2065fix.device`. With the three X25519 key pairs before the connect and the fingerprint cache for WhatsApp's Noise intermediate certificate (PROTOCOL.md 6), the connection window shrinks to 78 s, Noise to 40.1 s (step 18). Memory: with 1 MiB Fast, 872 bytes of Fast remain free after stack and probe, with 2 MiB 190 KiB Fast + 447 KiB Chip – the network client therefore requires 2 MiB Fast (NETWORK.md section 6). DHCP over slirp tested (`NET_DHCP=1`): two round trips, `IP: 10.0.2.15 (DHCP)`, handshake as with static.
+- **Pairing works (2026-11-27):** the emulated A500 registers as a linked device (PROTOCOL.md section 11, `proto/identity.c`, `clientpayload.c`, `pairing.c`, `creds.c`): identity with an XEdDSA-signed prekey, registration payload byte-identical to whatsmeow, QR code V11 on the hires screen (61 × 61 modules of 6 × 3 pixels), scanned by the phone from the FS-UAE window; `pair-success` verified (HMAC + account signature 11.3 s), device signature 7.8 s, `pair-device-sign` accepted, 515 restart – `RESULT: PAIRED and LOGGED IN`, credentials in `tachyon.creds` (BENCHMARKS.md step 19). Host and A500 are paired on the first attempt, the phone lists the A500 as "Firefox (Amiga 500)"; live attempts follow the pacing rule in PROTOCOL.md 11.
+- **Login connection 76 s → 43 s, start → logged in 122 s → 47 s (2026-11-27 evening):** TLS certificate cache as a file, cache for both Noise certificates, faster ladder (7.71 s), Noise `es` in advance with the stored server static, key pairs, `es` and prekeys during idle time after login for the next start (BENCHMARKS.md 20–23, PROTOCOL.md 6). The server sends no TLS tickets; what remains are three X25519 ladders with a fresh server ephemeral – less is only possible with a protocol change.
+- ~~Blitter setup and memory transfers might cancel any speed advantage.~~ Measured (CUSTOM-CHIPS.md): bit-sliced AES on Blitter + Copper delivers as much as the CPU, both together twice that (AES-256-GCM 11 KB/s instead of 5.6) – for the media path; for curve arithmetic without an adder about 100× too slow, discarded. For connection setup AES is irrelevant.
+- ~~1.5 MiB RAM might not suffice for synchronisation or TLS.~~ Measured (NETWORK.md 6): TLS/Noise/pairing run with 1 MiB Fast, but with 872 bytes of reserve; the client requires 2 MiB Fast. Large server messages (170 KB offline batch) are discarded instead of loaded; streaming processing is up to the Signal layer.
+- ~~Network stack and Kickstart 1.3 are not yet checked for compatibility.~~ TheWire13 runs under 1.3 with its own `utility.library` and the SANA-II wrapper `a2065fix.device` (NETWORK.md); AmiTCP/Roadshow not checked.
+- Secure entropy (docs/RNG.md: pool + HMAC_DRBG, seed file), clock (host time, later NTP) and key storage (files on `SYS:`, later `ENVARC:`; the private ephemeral keys for the next start are stored next to the identity) are solved well enough for the probe, not for the client; there is no memory isolation on the 68000.
+- Successful cryptography benchmarks do not guarantee a working WhatsApp client – but login, Signal sessions and GUI run; open are groups, media, reconnection and the Fast RAM reserve (≈ 20 KB).
+- Real hardware: all numbers come from FS-UAE (cycle-exact); confirmation on an A500 is pending, especially for Blitter/Copper timing.
 
-## Konkreter Arbeitsauftrag an Claude
+## Concrete assignment to Claude
 
-Nicht mit der GUI beginnen. Zuerst aktuelles Protokoll und tatsächliche Anforderungen verifizieren. Danach native 68000-Kryptografie entwickeln und insbesondere X25519 mit 15-/16-Bit-Limbs, spezialisierte Reduktion und Registeroptimierung untersuchen. AES, GHASH und SHA mit CPU-only und Blitter/Copper vergleichen. Aufteilung zwischen Chip- und Fast-RAM optimieren. Realistische TLS-/Noise-Handshake-Zeiten messen.
+Do not start with the GUI. First verify the current protocol and actual requirements. Then develop native 68000 cryptography and in particular investigate X25519 with 15/16-bit limbs, specialised reduction and register optimisation. Compare AES, GHASH and SHA CPU-only and with Blitter/Copper. Optimise the split between Chip and Fast RAM. Measure realistic TLS/Noise handshake times.
 
 ```text
 Hypothese → Implementierung → Korrektheitstest → Benchmark
           → Vergleich → Optimieren oder verwerfen
 ```
 
-Erfolgreiche und gescheiterte Ansätze, Messkonfigurationen und Testresultate dokumentieren. Keine unbelegten Performanceversprechen. Keine zusätzliche CPU und keine ausgelagerte Rechenleistung. Sicherheitsstandards niemals abschwächen. Hardware als Gesamtsystem betrachten, aber spekulative Ansätze ohne messbaren Vorteil verwerfen.
+Document successful and failed approaches, measurement configurations and test results. No unsubstantiated performance promises. No additional CPU and no outsourced computing power. Never weaken security standards. Treat the hardware as a whole system, but discard speculative approaches without a measurable advantage.
 
-**Erster Meilenstein:** korrekte und ausreichend schnelle lokale kryptografische Verbindung auf dem originalen A500 mit 1 MiB Fast-RAM zusätzlich. ✅ Erreicht am 2026-11-27 (emuliert): Handshake angenommen, Pairing, Login in 43 s; für den Client sind es 2 MiB Fast.
+**First milestone:** correct and sufficiently fast local cryptographic connection on the original A500 with 1 MiB Fast RAM added. ✅ Achieved on 2026-11-27 (emulated): handshake accepted, pairing, login in 43 s; for the client it is 2 MiB Fast.
 
-**Endgültiger Meilenstein:** echte WhatsApp-Textnachrichten direkt senden und empfangen, ohne Gateway oder externe Rechenunterstützung. ✅ Erreicht am 2026-11-28 (emuliert): Text in beide Richtungen in der eigenen Oberfläche, Lauf 30 zehn Minuten stabil; offen bleibt die Bestätigung auf echter Hardware.
+**Final milestone:** send and receive real WhatsApp text messages directly, without a gateway or external computing support. ✅ Achieved on 2026-11-28 (emulated): text in both directions in the own interface, run 30 ten minutes stable; confirmation on real hardware remains open.
