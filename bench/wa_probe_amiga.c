@@ -1080,9 +1080,13 @@ int main(void)
     { char l[120]; wa_fmt(l, sizeof l, "mem: after the buffers (%u Chip blocks, staging %u KB): Chip %u KB free, Fast %u KB free (before the stack starts)", (uint32_t)chip_n, chip_n ? (uint32_t)chip_sizes[chip_n - 1] / 1024 : 0, (uint32_t)AvailMem(MEMF_CHIP) / 1024, (uint32_t)AvailMem(MEMF_FAST) / 1024); log_line(0, l); }
     if (gui_on) { gui_conn_set(GUI_CONN_CONNECTING, T(L_WAIT_STACK)); gui_tick(); }
 
-    /* the stack: TheWire13 is started by the Startup-Sequence just after us and needs a few seconds */
+    /* the stack: TheWire13 is started by the Startup-Sequence just after us and needs a few seconds. Its bsdsocket.library
+     * is a 19 KB DISK library (LIBS:, expunged again when memory runs short), so OpenLibrary needs memory: the reserve is
+     * freed as soon as the stack's public port exists - i.e. after it sized its pools - and before the first OpenLibrary
+     * (with the reserve still held, 0 KB Fast + 18 KB Chip, the library could not load for 60 s while the stack ran). */
     for (tries = 0; tries < 120; tries++) {
-        if (bsdsock_open(&net)) { if (bsdsock_stack_ready(&net)) break; bsdsock_close(&net); }
+        if (stack_reserve && FindPort((STRPTR)"amitcp13.stack")) { FreeMem(stack_reserve, stack_reserve_n); stack_reserve = 0; log_line(0, "mem: stack port seen, reserve freed for bsdsocket.library and mini_ntp"); }
+        if (!stack_reserve && bsdsock_open(&net)) { if (bsdsock_stack_ready(&net)) break; bsdsock_close(&net); }
         Delay(25); gui_tick();
     }
     if (!net.base) { log_line(0, "net: bsdsocket.library did not open within 60 s - is the TCP/IP stack running?"); out("RESULT: no bsdsocket.library\n"); gui_end(0, "no stack"); finish(); return 10; }

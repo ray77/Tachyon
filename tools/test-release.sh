@@ -29,7 +29,7 @@ T_BOOT=${T_BOOT:-420}
 
 [ -f "$ADF" ] || { echo "no $ADF: make release first"; exit 2; }
 for f in "$WBADF" "$WBEXTRAS" "$A2065DEV"; do [ -f "$f" ] || { echo "missing: $f"; exit 2; }; done
-if pgrep -f /MacOS/fs-uae >/dev/null; then echo "another FS-UAE is running - not starting a second one"; exit 3; fi
+if pgrep -x fs-uae >/dev/null; then echo "another FS-UAE is running - not starting a second one"; exit 3; fi   # -x: a -f pattern also matched shells whose command text contained it
 
 rm -rf "$WORK"; mkdir -p "$WORK/dh1"
 cp "$ADF" "$WORK/install.adf"

@@ -309,7 +309,7 @@ int main(void)
     scat(text, "stack 50000\n", sizeof text);
     if (keymap[0]) { scat(text, "SYS:System/SetMap ", sizeof text); scat(text, keymap, sizeof text); scat(text, "\n", sizeof text); }
     scat(text, "echo \"Tachyon startet: Oberflaeche, dann TheWire13, dann die Uhr.\"\n", sizeof text);
-    scat(text, "; markers (docs/RELEASE.md 3): ready = the client is loaded, the\n; stack may start; netready = the stack answers and the client\n; freed its reserve, mini_ntp can load; ntp.done = clock set.\ndelete >NIL: Tachyon:ready\ndelete >NIL: Tachyon:netready\ndelete >NIL: Tachyon:ntp.done\nrun >NIL: Tachyon:Tachyon\nTachyon:C/WaitReady Tachyon:ready 120\nrun >NIL: Tachyon:C/TheWire13\nTachyon:C/WaitReady Tachyon:netready 120\n", sizeof text);
+    scat(text, "; markers (docs/RELEASE.md 3): ready = the client is loaded, the\n; stack may start; netready = the stack answers and the client\n; freed its reserve, mini_ntp can load; ntp.done = clock set.\ndelete >NIL: Tachyon:ready\ndelete >NIL: Tachyon:netready\ndelete >NIL: Tachyon:ntp.done\nrun >NIL: Tachyon:Tachyon\nTachyon:C/WaitReady Tachyon:ready 120\n; the stack reports into this window (IP, DNS)\nrun Tachyon:C/TheWire13\nTachyon:C/WaitReady Tachyon:netready 120\n", sizeof text);
     scat(text, clock ? "Tachyon:C/mini_ntp --save-rtc >Tachyon:ntp.log\n" : "Tachyon:C/mini_ntp >Tachyon:ntp.log\n", sizeof text);
     scat(text, "echo >Tachyon:ntp.done \"ok\"\n", sizeof text);
     scat(text, "assign S: SYS:S\nassign LIBS: SYS:Libs\nassign DEVS: SYS:Devs\n", sizeof text);

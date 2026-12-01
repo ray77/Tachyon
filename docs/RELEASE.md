@@ -113,7 +113,8 @@ delete >NIL: Tachyon:netready
 delete >NIL: Tachyon:ntp.done
 run >NIL: Tachyon:Tachyon
 Tachyon:C/WaitReady Tachyon:ready 120
-run >NIL: Tachyon:C/TheWire13
+; the stack reports into this window (IP, DNS)
+run Tachyon:C/TheWire13
 Tachyon:C/WaitReady Tachyon:netready 120
 Tachyon:C/mini_ntp >Tachyon:ntp.log
 echo >Tachyon:ntp.done "ok"
@@ -143,7 +144,10 @@ OFS-Test-HDF dauerte allein das länger als 10 s – TheWire13 war zuerst da, na
 (120 s Obergrenze, danach geht es trotzdem weiter). Der zweite Marker **`netready`**: TheWire13 nimmt beim Start
 **jedes freie Byte** – danach lässt sich nicht einmal `echo` laden („Unable to load echo: insufficient free store“, im
 Test gesehen; `mini_ntp` kam nie zum Zug, `StartTachyon` endete still). Deshalb hält der Client beim Start 128 KB
-zurück, gibt sie frei, sobald der Stack auf `socket()` antwortet, und schreibt `netready`; erst dann startet
+zurück, gibt sie frei, sobald der Port des Stacks (`amitcp13.stack`) existiert – die `bsdsocket.library` ist eine
+19-KB-**Disk**-Bibliothek, die der Client selbst aus `LIBS:` lädt, und dafür braucht er die Reserve schon selbst (mit
+gehaltener Reserve fand `OpenLibrary` 60 s lang keinen Speicher, obwohl der Stack lief) –, öffnet dann die Bibliothek,
+und schreibt `netready`, sobald `socket()` antwortet; erst dann startet
 `StartTachyon` mini_ntp (das die 128 KB samt 50-KB-Stack braucht) und die restlichen Zeilen. `ntp.done` ist der dritte
 Marker, für die Uhr (Abschnitt 4). Der Client wartet bis 60 s auf die
 `bsdsocket.library`, dann bis 20 s auf die Uhr. `failat 21`: ein fehlendes `setclock` oder ein `mini_ntp`-Fehler bricht den
@@ -319,5 +323,8 @@ Was die Testläufe davor gezeigt haben (jeweils behoben, Abschnitte 2–4): Test
 den Client-Puffern (Absturz des Stacks); kein Speicher für `mini_ntp`/`echo` nach dem Stackstart (Reserve); DOS-Uhr als
 Zeitbasis des Clients (Zeitstempel sprangen, als mini_ntp die Uhr stellte); CIA-A-TOD als Ersatz (steht in FS-UAE still,
 Client hing); `run >NIL: X >datei` unter 1.3 (keine Datei); Client las die Uhr nur beim Start (+1 h aus dem Emulator);
-Testskript beschrieb die HDF, bevor FS-UAE sie geschlossen hatte („Volume System is not validated“). Offen: echte Hardware,
+Testskript beschrieb die HDF, bevor FS-UAE sie geschlossen hatte („Volume System is not validated“); Reserve bis zur
+Stack-Antwort gehalten – die `bsdsocket.library` ist eine Disk-Bibliothek, `OpenLibrary` fand 60 s lang keinen Speicher
+(01.12., gegen 47b5464 nachgetestet: Reserve wird jetzt beim Erscheinen des Stack-Ports freigegeben; Lauf 05:36–05:45
+Uhr: Stack beim 1. Versuch, mini_ntp 3,5 s, 223 KB Fast frei nach dem Start, alle drei Schritte grün). Offen: echte Hardware,
 plipbox, Batterieuhr-Pfad (`setclock`), die Entropiesammlung mit Maus (im Test lag `seed.bin` vor).
