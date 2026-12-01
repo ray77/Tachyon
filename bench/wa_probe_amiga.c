@@ -1095,6 +1095,12 @@ int main(void)
     {   /* Tachyon:netready: StartTachyon (WaitReady) may run mini_ntp now - the reserve is free again */
         BPTR r = Open((STRPTR)TP("netready"), MODE_NEWFILE); if (r) { Write(r, (APTR)"ok\n", 3); Close(r); }
     }
+    {   /* now.txt is written only by tools/run-fsuae-net.sh, which runs no mini_ntp: the wait below would always run out
+         * (A1200 with Fast RAM and Kickstart 3.1, live run 36: 30 s lost before the DNS lookup) */
+        struct Process *pr = (struct Process *)FindTask(0); APTR oldwin = pr->pr_WindowPtr; BPTR l; pr->pr_WindowPtr = (APTR)-1;
+        if ((l = Lock((STRPTR)TP("now.txt"), SHARED_LOCK)) != 0) { UnLock(l); host_time_used = 1; }
+        pr->pr_WindowPtr = oldwin;
+    }
     if (!host_time_used) {
         /* StartTachyon deletes ntp.done, starts us, the stack and then mini_ntp, and writes ntp.done when mini_ntp has
          * returned (ntp.log itself exists, empty, while mini_ntp still runs). Wait for it, up to 20 s, even when the clock
