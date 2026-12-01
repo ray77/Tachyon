@@ -1468,6 +1468,7 @@ static int send_typed_line(void)
     if (chat_line[0] == '/' && chat_line[1] == 'q') { logl("chat: /quit"); return -1; }
     if (!cu) logl("chat: no peer configured (chat_user), line dropped");
     else if (chat_line[0] && !send_text(cu, cd, cl, chat_line)) logl("chat: the line was not sent");
+    last_activity = ms();                                                       /* after the send too: a 68-s X3DH must not count as idle time */
     return 1;
 }
 /* the idle work: key material for the next start (two key pairs, es with the server static just verified) and the
@@ -1531,6 +1532,9 @@ static int idle_work(void)
 }
 static int idle_work_due(uint32_t left)
 {
+    /* a line of ours still waits for the server's <ack> (and the peer's receipt): nothing of the idle work is urgent
+       enough to block receiving for 17 s right after a send (live run 34: the ack reached the GUI 23 s late) */
+    if (io->t_msg_sent && !io->t_msg_ack && ms() - io->t_msg_sent < 10000) return 0;
     int pending = (io->precompute_next && io->nextkeys && !io->nextkeys_ready) ||
                   (io->prekeys && wa_prekeys_pending(io->prekeys) < io->prekeys_wanted);   /* every condition here has its action in idle_work (run 29: a true one without an action spun the linger loop) */
     if (prekeys_low()) return 1;                                                /* the server runs out of our prekeys: now */
