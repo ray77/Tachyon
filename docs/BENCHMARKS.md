@@ -629,4 +629,4 @@ Rückmeldung: Maus klappt, Pfeiltasten nicht. Ursache offline mit der GUI-Demo g
 
 ![Drei Amigas im Vergleich: A500, A1200 Standard, A1200 mit Fast RAM](img/machines-2026-12-01.svg)
 
-*Läufe 33, 35 und 36 nebeneinander (`docs/img/machines-2026-12-01.svg`, PNG daneben): jede Zeile mit eigener Skala; der Standard-A1200 ohne Fast RAM ist so langsam wie der A500, mit 2 MiB Fast Faktor 4 bis 5 schneller.*
+*Läufe 33, 35 und 36 nebeneinander (`docs/img/machines-2026-12-01.svg`, PNG daneben, englisch als `machines-2026-12-01.en.svg`/`.png`): jede Zeile mit eigener Skala; der Standard-A1200 ohne Fast RAM ist so langsam wie der A500, mit 2 MiB Fast Faktor 4 bis 5 schneller.*

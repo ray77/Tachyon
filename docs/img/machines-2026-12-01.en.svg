@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="746" viewBox="0 0 960 746" font-family="-apple-system, Helvetica, Arial, sans-serif">
+<rect width="960" height="746" fill="#fcfcfb"/>
+<text x="40" y="44" font-size="26" font-weight="700" fill="#1a1a19">Tachyon on three Amigas: seconds per step</text>
+<rect x="40" y="84" width="14" height="14" rx="3" fill="#2a78d6"/>
+<text x="60" y="96" font-size="13" fill="#1a1a19">Amiga 500, 68000 at 7 MHz, 2 MiB Fast, Kickstart 1.3</text>
+<rect x="40" y="104" width="14" height="14" rx="3" fill="#eb6834"/>
+<text x="60" y="116" font-size="13" fill="#1a1a19">Stock Amiga 1200, 68020 at 14 MHz, 2 MiB Chip, Kickstart 3.1</text>
+<rect x="520" y="84" width="14" height="14" rx="3" fill="#1baf7a"/>
+<text x="540" y="96" font-size="13" fill="#1a1a19">Amiga 1200 + 2 MiB Fast RAM, Kickstart 3.1</text>
+<text x="40" y="68" font-size="14" fill="#5a5a57">Live runs 33, 35 and 36 on 2026-12-01, same client (build 24151b2 / e6d7191), real WhatsApp servers via FS-UAE/slirp. Shorter is better.</text>
+<text x="40" y="150" font-size="15" font-weight="600" fill="#1a1a19">Login after the TCP connect</text>
+<text x="900" y="150" font-size="13" text-anchor="end" fill="#5a5a57">4.0× faster with Fast RAM</text>
+<rect x="40" y="162" width="860.0" height="18" rx="4" fill="#2a78d6"/>
+<text x="908.0" y="176" font-size="13" fill="#1a1a19">44.8 s</text>
+<rect x="40" y="186" width="860.0" height="18" rx="4" fill="#eb6834"/>
+<text x="908.0" y="200" font-size="13" fill="#1a1a19">44.8 s</text>
+<rect x="40" y="210" width="216.9" height="18" rx="4" fill="#1baf7a"/>
+<text x="264.9" y="224" font-size="13" fill="#1a1a19">11.3 s</text>
+<line x1="40" y1="236" x2="900" y2="236" stroke="#e6e6e3"/>
+<text x="40" y="258" font-size="15" font-weight="600" fill="#1a1a19">Ratchet step (change of direction)</text>
+<text x="900" y="258" font-size="13" text-anchor="end" fill="#5a5a57">4.0× faster with Fast RAM</text>
+<rect x="40" y="270" width="836.1" height="18" rx="4" fill="#2a78d6"/>
+<text x="884.1" y="284" font-size="13" fill="#1a1a19">10.5 s</text>
+<rect x="40" y="294" width="860.0" height="18" rx="4" fill="#eb6834"/>
+<text x="908.0" y="308" font-size="13" fill="#1a1a19">10.8 s</text>
+<rect x="40" y="318" width="207.0" height="18" rx="4" fill="#1baf7a"/>
+<text x="255.0" y="332" font-size="13" fill="#1a1a19">2.6 s</text>
+<line x1="40" y1="344" x2="900" y2="344" stroke="#e6e6e3"/>
+<text x="40" y="366" font-size="15" font-weight="600" fill="#1a1a19">Keys for the next connection</text>
+<text x="900" y="366" font-size="13" text-anchor="end" fill="#5a5a57">4.2× faster with Fast RAM</text>
+<rect x="40" y="378" width="830.8" height="18" rx="4" fill="#2a78d6"/>
+<text x="878.8" y="392" font-size="13" fill="#1a1a19">17.1 s</text>
+<rect x="40" y="402" width="860.0" height="18" rx="4" fill="#eb6834"/>
+<text x="908.0" y="416" font-size="13" fill="#1a1a19">17.7 s</text>
+<rect x="40" y="426" width="199.2" height="18" rx="4" fill="#1baf7a"/>
+<text x="247.2" y="440" font-size="13" fill="#1a1a19">4.1 s</text>
+<line x1="40" y1="452" x2="900" y2="452" stroke="#e6e6e3"/>
+<text x="40" y="474" font-size="15" font-weight="600" fill="#1a1a19">X25519 key pair</text>
+<text x="900" y="474" font-size="13" text-anchor="end" fill="#5a5a57">4.9× faster with Fast RAM</text>
+<rect x="40" y="486" width="860.0" height="18" rx="4" fill="#2a78d6"/>
+<text x="908.0" y="500" font-size="13" fill="#1a1a19">3.9 s</text>
+<rect x="40" y="510" width="815.9" height="18" rx="4" fill="#eb6834"/>
+<text x="863.9" y="524" font-size="13" fill="#1a1a19">3.7 s</text>
+<rect x="40" y="534" width="176.4" height="18" rx="4" fill="#1baf7a"/>
+<text x="224.4" y="548" font-size="13" fill="#1a1a19">0.80 s</text>
+<line x1="40" y1="560" x2="900" y2="560" stroke="#e6e6e3"/>
+<text x="40" y="582" font-size="15" font-weight="600" fill="#1a1a19">Decrypt a text, no ratchet step</text>
+<text x="900" y="582" font-size="13" text-anchor="end" fill="#5a5a57">3.3× faster with Fast RAM</text>
+<rect x="40" y="594" width="781.8" height="18" rx="4" fill="#2a78d6"/>
+<text x="829.8" y="608" font-size="13" fill="#1a1a19">0.40 s</text>
+<rect x="40" y="618" width="860.0" height="18" rx="4" fill="#eb6834"/>
+<text x="908.0" y="632" font-size="13" fill="#1a1a19">0.44 s</text>
+<rect x="40" y="642" width="234.5" height="18" rx="4" fill="#1baf7a"/>
+<text x="282.5" y="656" font-size="13" fill="#1a1a19">0.12 s</text>
+<line x1="40" y1="668" x2="900" y2="668" stroke="#e6e6e3"/>
+<text x="40" y="710" font-size="12" fill="#5a5a57">The stock A1200 runs from Chip RAM, which it shares with the AGA DMA, and ends up as slow as the A500. Only Fast RAM gives the 68020 its factor of 4 to 5.</text>
+<text x="40" y="728" font-size="12" fill="#5a5a57">Source: docs/BENCHMARKS.md, step 27, addenda 33, 35, 36. Each row has its own scale (small multiples).</text>
+</svg>

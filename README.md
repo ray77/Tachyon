@@ -22,6 +22,12 @@ Host renderer (`make gui-png`), pixel-identical to the A500 screen (640 × 256, 
 
 The same program in FS-UAE under Kickstart 1.3 (offline demo `make run-gui`):
 
+### Three machines
+
+![A500, stock A1200 and A1200 with Fast RAM compared](docs/img/machines-2026-12-01.en.png)
+
+Live runs 33, 35 and 36 (2026-12-01): a stock A1200 runs the client from Chip RAM and is as slow as the A500; 2 MiB of Fast RAM make it 4 to 5 times faster (docs/BENCHMARKS.md step 27).
+
 ![Tachyon in FS-UAE](docs/img/fsuae-gui.png)
 
 
