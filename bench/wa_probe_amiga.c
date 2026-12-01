@@ -67,7 +67,8 @@ static BPTR con, logfile, owncon;    /* owncon: our CON: window when stdout is n
 static bsdsock_io net;
 static ULONG tick0;
 #define STACK_RESERVE (128UL * 1024UL)   /* held while TheWire13 starts, freed when it answers (see Tachyon:ready below) */
-static APTR stack_reserve;
+#define STACK_KEEP    (64UL * 1024UL)    /* Fast RAM the stack itself needs on the 2 MiB machine (live run 30: 68 KB -> 20 KB) */
+static APTR stack_reserve; static ULONG stack_reserve_n;
 static ULONG wa_addr;
 static char aline[300];
 
@@ -923,7 +924,7 @@ static void finish(void)
 {
     BPTR done;
     vb_stop();   /* before anything else: the server's code and counter die with the program */
-    if (stack_reserve) { FreeMem(stack_reserve, STACK_RESERVE); stack_reserve = 0; }
+    if (stack_reserve) { FreeMem(stack_reserve, stack_reserve_n); stack_reserve = 0; }
     if (pool_net_samples) { char l[96]; wa_fmt(l, sizeof l, "rng: %u packet timings and %u events mixed into the pool, %u reseeds", pool_net_samples, pool_events, pool_reseeds); log_line(0, l); }
     write_seed_file("end of the run");
     store_idle();
@@ -1056,7 +1057,12 @@ int main(void)
          * 460 KB program resident, the big buffers not yet allocated - is the order of all live runs (NETWORK.md 6).
          * The reserve: the stack leaves nothing at all ("Unable to load echo: insufficient free store" for a 1 KB command
          * after it), so we hold 128 KB until it answers and free them for mini_ntp and the rest of StartTachyon. */
-        stack_reserve = AllocMem(STACK_RESERVE, MEMF_PUBLIC);
+        /* Fast RAM only, and only what the stack can spare: a MEMF_PUBLIC reserve on the 2 MiB machine (62 KB Fast free)
+         * came out of Chip RAM and the receive buffers then failed (live run 31, "no memory for the receive buffers"). */
+        ULONG n, fast_free = AvailMem(MEMF_FAST | MEMF_LARGEST);
+        for (n = STACK_RESERVE; n >= 16UL * 1024UL && !stack_reserve; n >>= 1)
+            if (fast_free >= n + STACK_KEEP && (stack_reserve = AllocMem(n, MEMF_FAST)) != 0) stack_reserve_n = n;
+        { char l[96]; wa_fmt(l, sizeof l, "mem: stack reserve %u KB of Fast RAM (%u KB were free)", (uint32_t)stack_reserve_n / 1024, (uint32_t)fast_free / 1024); log_line(0, l); }
         BPTR r = Open((STRPTR)TP("ready"), MODE_NEWFILE); if (r) { Write(r, (APTR)"ok\n", 3); Close(r); }
     }
     /* the DRBG seed: the pool (seed file + start samples) when a seed file was there, else the user's mouse and keys first
@@ -1081,7 +1087,7 @@ int main(void)
     }
     if (!net.base) { log_line(0, "net: bsdsocket.library did not open within 60 s - is the TCP/IP stack running?"); out("RESULT: no bsdsocket.library\n"); gui_end(0, "no stack"); finish(); return 10; }
     logf1("net: bsdsocket.library v%u open, stack answers (socket() ok) after %u tries", (const char *)(ULONG)net.base->lib_Version, tries + 1);
-    if (stack_reserve) { FreeMem(stack_reserve, STACK_RESERVE); stack_reserve = 0; }
+    if (stack_reserve) { FreeMem(stack_reserve, stack_reserve_n); stack_reserve = 0; }
     {   /* Tachyon:netready: StartTachyon (WaitReady) may run mini_ntp now - the reserve is free again */
         BPTR r = Open((STRPTR)TP("netready"), MODE_NEWFILE); if (r) { Write(r, (APTR)"ok\n", 3); Close(r); }
     }
