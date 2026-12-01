@@ -447,6 +447,13 @@ static int io_send(void *ctx, const uint8_t *p, uint32_t n)
                         en.attrs = ena; en.n_attrs = 4; wab_node_init(&ec, "count"); eca[0].key = wab_s("value"); eca[0].val = wab_text("2"); ec.attrs = eca; ec.n_attrs = 1;
                         en.val.kind = WAB_LIST; en.children = &ec; en.n_children = 1;
                         enqueue_node(&en);
+                        {   /* an identity change of a user we hold no session with: logged, nothing dropped, acknowledged */
+                            static wab_node idn, idc; static wab_attr ida[4];
+                            wab_node_init(&idn, "notification"); ida[0].key = wab_s("from"); ida[0].val = wab_jid_value("4915550009999", "s.whatsapp.net", 0);
+                            ida[1].key = wab_s("id"); ida[1].val = wab_text("IDC000000001"); ida[2].key = wab_s("type"); ida[2].val = wab_text("encrypt"); ida[3].key = wab_s("t"); ida[3].val = wab_text("1764300002");
+                            idn.attrs = ida; idn.n_attrs = 4; wab_node_init(&idc, "identity"); idn.val.kind = WAB_LIST; idn.children = &idc; idn.n_children = 1;
+                            enqueue_node(&idn);
+                        }
                     }
                     if (fat_batch) {
                         /* F/G: the offline batch as one WebSocket message far longer than a TLS record: a fat frame
@@ -645,7 +652,7 @@ int main(int argc, char **argv)
         CHECK(strcmp(rcpt_type[0], "sender") == 0 && strcmp(rcpt_id[0], "PHONE0000000001") == 0 && strcmp(rcpt_type[1], "sender") == 0 && strcmp(rcpt_id[1], "PHONE0000000002") == 0);
         CHECK(recv_n == 2 && strcmp(recv_text[0], "Antwort vom Telefon: hallo Amiga!") == 0 && strcmp(recv_text[1], "zweite Nachricht, gleiche Sitzung \xe4\xf6\xfc") == 0);   /* UTF-8 -> Latin-1 for the console */
         CHECK(wa_prekeys_find(&prekeys, 5) == 0 && prekeys.n == 9);          /* the one-time prekey is gone; 3 + 3 uploaded + 3 refilled remain */
-        CHECK(sessions.n == 1 && sessions_saved >= 3 && stanza_acks == 4);   /* no ack for decrypted messages: receipts only (+ the status broadcast, the encrypt notification) */
+        CHECK(sessions.n == 1 && sessions_saved >= 3 && stanza_acks == 5);   /* no ack for decrypted messages: receipts only (+ the status broadcast, the encrypt and the identity notification) */
         {   /* the LID message decrypted in the session under the number; no second entry, the LID is the entry's alt address */
             sig_session *num = sig_store_get(&sessions, "4917612345678", 0, 0, 0); const sig_entry *e = num ? sig_store_entry(&sessions, num) : 0;
             CHECK(num && sig_store_get(&sessions, "123456789012345", 0, 1, 0) == num && e && strcmp(e->alt, "123456789012345") == 0 && e->lid == 0);

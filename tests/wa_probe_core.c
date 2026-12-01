@@ -64,6 +64,9 @@ static int in_send;                        /* inside send_node/app_send: no nest
 static uint32_t ka_last; static char ka_id[32];   /* the last keepalive ping (<iq xmlns=w:p><ping/>) after login, and its id */
 static void logl(const char *s);
 static int keepalive_due(void);
+static void jid_user(char *dst, uint32_t cap, const wab_jid *j);
+static int user_eq_c(const char *a, const char *b);
+static void save_sessions(void);
 static void drain_poll(void *hio)
 {
     int32_t r; (void)hio;
@@ -846,7 +849,21 @@ static int handle_async(const wab_node *n)
                 io->server_prekeys_notice = dec_value(wab_get_attr(c, "value")); io->prekeys_low_notice = io->server_prekeys_notice < WA_PREKEYS_MIN_SERVER;
                 wa_fmt(line, sizeof line, "prekeys: the server reports %u one-time prekeys of ours left%s", io->server_prekeys_notice,
                        io->prekeys_low_notice ? ": the pending batch is uploaded at the next idle moment" : ""); logl(line);
-            } else if (wab_get_child(n, "identity")) logl("prekeys: the server reports an identity change (not handled)");
+            } else if (wab_get_child(n, "identity")) {
+                /* whatsmeow handleEncryptNotification: the sender (from) re-registered its identity key; its sessions are
+                   deleted, the next message from it is a prekey message that builds new ones (live run 32: a contact
+                   did exactly that; the stale sessions would otherwise occupy the small record) */
+                const wab_value *from = wab_get_attr(n, "from"); char fu[32]; uint32_t i, dropped = 0;
+                if (from && from->kind == WAB_JID && io->sessions) {
+                    jid_user(fu, sizeof fu, &from->jid);
+                    for (i = 0; i < io->sessions->n; ) {
+                        const sig_entry *e = &io->sessions->e[i];
+                        if (user_eq_c(e->user, fu) || (e->alt[0] && user_eq_c(e->alt, fu))) { sig_store_drop(io->sessions, &io->sessions->e[i].s); dropped++; } else i++;
+                    }
+                    wa_fmt(line, sizeof line, "sessions: %s changed its identity key: %u session(s) dropped, the next message rebuilds them", fu, dropped); logl(line);
+                    if (dropped) save_sessions();
+                } else logl("prekeys: the server reports an identity change without a sender");
+            }
         }
         return send_ack(n);
     }
@@ -1003,6 +1020,7 @@ static void flush_sessions(void) { if (sessions_dirty) save_sessions(); }
  * offline). alt_address gives the other address of user:device when it is known: our own account from the credentials
  * (the self chat), otherwise the server's sender_pn / sender_lid attribute of the stanza. 1 = known. */
 static void jid_user(char *dst, uint32_t cap, const wab_jid *j);
+static int user_eq_c(const char *a, const char *b) { uint32_t i; for (i = 0; a[i] || b[i]; i++) if (a[i] != b[i]) return 0; return 1; }
 static int alt_address(const char *user, int lid, const wab_node *n, char *alt, uint32_t cap, int *alt_lid)
 {
     const wab_value *v; uint32_t i;
@@ -1586,7 +1604,13 @@ static int post_login(void)
             if (typed) continue;
             n = recv_node(1000, &gone);
             if (gone) { logl("login: connection closed by the server during the offline batch"); close_ws(); return 1; }
-            if (n) { if (!is_ping_result(n)) { last = ms(); last_activity = ms(); } if (!handle_async(n)) { close_ws(); return 1; } }
+            if (n) {
+                int ping = is_ping_result(n);
+                if (!handle_async(n)) { close_ws(); return 1; }
+                /* the clock starts AFTER the stanza is processed: an X3DH as responder takes the 68000 ~50 s, during
+                   which nothing is received (live run 32: two of them ended the batch phase "quiet for 45 s" early) */
+                if (!ping) { last = ms(); last_activity = ms(); }
+            }
         }
         wa_fmt(line, sizeof line, "login: offline batch: %u stanzas in %T s%s", io->frames_after_login - before, ms() - t0, offline_done ? ", <offline> marker seen" : offline_preview ? ", NO <offline> marker (line quiet for 45 s)" : ", nothing announced (quiet for 8 s)"); logl(line);
     }
