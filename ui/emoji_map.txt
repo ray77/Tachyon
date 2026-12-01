@@ -204,6 +204,7 @@ U+1F31E   @sun            (*)  sun with face
 U+1F355   @pizza          pz   pizza
 U+1F440   @eyes           oo   eyes
 U+1F4AF   @hundred        100  hundred points
+U+1F4A4   @zzz            zz   sleeping symbol (live run 32: "emoji: unknown U+1F4A4")
 U+1F3F3   @flag           |>   white flag (stand-in for every flag)
 U+1F3F4   @flag           |>   black flag
 U+1F6A9   @flag           |>   triangular flag

@@ -3,8 +3,8 @@
  * Faces: "230+ Emoji Pixel Art (8x8)" by KabGames, https://kaboff.itch.io/230-emoji-pixel-art-8x8, CC0 1.0,
  * stretched to 16x8 and quantised to the GUI palette. Shapes: hand-drawn (ui/emoji_shapes.txt). */
 
-#define EMOJI16_COUNT 107
-#define EMOJI16_MAP_COUNT 185
+#define EMOJI16_COUNT 108
+#define EMOJI16_MAP_COUNT 186
 
 static const UWORD emoji16_glyph[EMOJI16_COUNT][8][5] = {
     { /* 0: @unknown */
@@ -1067,7 +1067,17 @@ static const UWORD emoji16_glyph[EMOJI16_COUNT][8][5] = {
       { 0x7FFE, 0x7FFE, 0x0000, 0x0000, 0x7FFE },
       { 0x0000, 0x0000, 0x0000, 0x0000, 0x0000 },
     },
-    { /* 106: @logo */
+    { /* 106: @zzz */
+      { 0x003C, 0x0000, 0x003C, 0x0000, 0x0000 },
+      { 0x000C, 0x0000, 0x000C, 0x0000, 0x0000 },
+      { 0x0018, 0x0000, 0x0018, 0x0000, 0x0000 },
+      { 0x003C, 0x0000, 0x003C, 0x0000, 0x0000 },
+      { 0x3C00, 0x0000, 0x3C00, 0x0000, 0x0000 },
+      { 0x0600, 0x0000, 0x0600, 0x0000, 0x0000 },
+      { 0x0C00, 0x0000, 0x0C00, 0x0000, 0x0000 },
+      { 0x3C00, 0x0000, 0x3C00, 0x0000, 0x0000 },
+    },
+    { /* 107: @logo */
       { 0x0FF0, 0x0FF0, 0x0FF0, 0x0000, 0x0FF0 },
       { 0x3FFC, 0x3F3C, 0x3FFC, 0x0000, 0x3F3C },
       { 0xFFFF, 0xFC3F, 0xFFFF, 0x0000, 0xFC3F },
@@ -1186,6 +1196,7 @@ static const char emoji16_ascii[EMOJI16_COUNT][2] = {
     { 'p', 'z' },   /* @pizza */
     { 'o', 'o' },   /* @eyes */
     { '1', '0' },   /* @hundred */
+    { 'z', 'z' },   /* @zzz */
     { 'T', ' ' },   /* @logo */
 };
 
@@ -1208,7 +1219,7 @@ static const struct { ULONG cp; UBYTE idx; } emoji16_map[EMOJI16_MAP_COUNT] = {
     { 0x0274E,  99 },   /* cross mark button */
     { 0x02764,  78 },   /* red heart */
     { 0x02B50, 100 },   /* star */
-    { 0x0E000, 106 },   /* Tachyon logo: blue disk with a white bolt, left of the title in the header */
+    { 0x0E000, 107 },   /* Tachyon logo: blue disk with a white bolt, left of the title in the header */
     { 0x1F31E, 102 },   /* sun with face */
     { 0x1F31F, 100 },   /* glowing star */
     { 0x1F355, 103 },   /* pizza */
@@ -1248,6 +1259,7 @@ static const struct { ULONG cp; UBYTE idx; } emoji16_map[EMOJI16_MAP_COUNT] = {
     { 0x1F49C,  78 },   /* purple heart (stand-in: red) */
     { 0x1F49D,  78 },   /* heart with ribbon */
     { 0x1F49E,  78 },   /* revolving hearts */
+    { 0x1F4A4, 106 },   /* sleeping symbol (live run 32: "emoji: unknown U+1F4A4") */
     { 0x1F4AA,  89 },   /* flexed biceps */
     { 0x1F4AF, 105 },   /* hundred points */
     { 0x1F525,  92 },   /* fire */
