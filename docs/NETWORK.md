@@ -59,6 +59,8 @@ Treiber: TheWire13 liefert keinen `a2065.device`. Aminet `driver/net/a2065v216a.
 
 Werkzeuge daneben: `tools/amiga/sana2_probe.c` (`make run-sana2`) spricht den SANA-II-Treiber ohne Stack an – `S2_DEVICEQUERY`, `S2_GETSTATIONADDRESS`, `S2_CONFIGINTERFACE` mit drei Kandidatenadressen, `S2_ONLINE`, eine ARP-Anfrage an das slirp-Gateway 10.0.2.2 und die Antwort über `CMD_READ` –, `tools/amiga/sana2_hold.c` (`NET_HOLD=1`) konfiguriert die Schnittstelle mit ihrer ROM-Adresse und hält das Gerät offen.
 
+Zweite Maschine: `tools/fsuae/a1200-net.fs-uae` – ein Standard-Amiga 1200 (68020/14 MHz, Kickstart 3.1 40.068 aus den beiden 256-KB-ROM-Hälften wortverschränkt und bytevertauscht zusammengesetzt, 2 MiB Chip, kein Fast RAM) mit demselben A2065 auf slirp; gewählt mit `NET_CONF=a1200-net.fs-uae NET_FAST=0` in `tools/run-fsuae-net.sh`. DH0 mit den 1.3-Kommandos bootet unter 3.1 unverändert; der Client liegt komplett im Chip-RAM und rechnet dort nicht schneller als der 68000 des A500 (docs/BENCHMARKS.md, Lauf 35).
+
 Nicht gangbar: FS-UAEs eingebautes `uaenet.device` (im Binary vorhanden, bräuchte pcap; unter macOS/slirp nicht nutzbar), plipbox (Parallelport-Hardware, nicht emuliert), NE2000/PCMCIA (nur A600/A1200). vamos (amitools) emuliert eine `bsdsocket.library` v4 auf dem Host-Netz – kein Stack, kein SANA-II, aber ein schneller Funktionstest des Amiga-Binaries (`make vamos-probe`).
 
 Boot ohne Workbench: Kickstart 1.3 hat keine residenten `C:`-Kommandos; `tools/run-fsuae-net.sh` holt `Run` und `Wait` mit `xdftool` von der Workbench-1.3-Diskette des Nutzers und baut DH0:

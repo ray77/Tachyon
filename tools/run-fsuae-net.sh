@@ -29,6 +29,8 @@ WORK=${TACHYON_NET_WORK:-"$ROOT/build/fsuae-net"}
 DH0="$WORK/dh0"
 NET_DHCP=${NET_DHCP:-0}
 NET_FAST=${NET_FAST:-1024}    # Fast RAM in KiB: 1024 = benchmark machine, 2048 = the client's minimum (docs/NETWORK.md 6)
+NET_CONF=${NET_CONF:-a500-1mb-fast-net.fs-uae}   # machine: the A500 (Kickstart 1.3, Fast RAM per NET_FAST) or a1200-net.fs-uae
+                               # (standard A1200: 68020, Kickstart 3.1, 2 MiB Chip, no Fast RAM: NET_FAST=0)
 NET_RXBUF=${NET_RXBUF:-8192}   # socket_rx_buffer and tcp_window: TheWire13's TCP pool is max_tcp (12) x this; the default 40000 costs
                                # 480 KiB, 16 KiB left 12 KB of Fast RAM free in live chat attempt 5 (8 KiB: ~115 KB). The inbound rate is
                                # bounded by the 68000's TLS decryption (~3 KB/s), not by the window (docs/SIGNAL.md 6)
@@ -139,7 +141,7 @@ else printf "stack %s\nassign Tachyon: SYS:\n${SETMAP_LINE}echo \"Tachyon: TCP/I
 # after a long inbound stall (log cut mid-line, no crash report) - the pattern of slirp writing to a host socket the
 # server had already closed; ignored, send() returns EPIPE and the emulator lives on
 trap '' PIPE
-"$FSUAE" "$HERE/fsuae/a500-1mb-fast-net.fs-uae" \
+"$FSUAE" "$HERE/fsuae/$NET_CONF" \
     --floppy_drive_0= \
     --hard_drive_0="$DH0" --hard_drive_0_label=DH0 --hard_drive_0_priority=6 \
     --fast_memory="$NET_FAST" --log_file="$WORK/fs-uae.log" >"$WORK/stdout.log" 2>&1 &

@@ -1,0 +1,18 @@
+# Tachyon client machine with network, second model: a standard Amiga 1200 - AGA, 68020 at 14 MHz, Kickstart 3.1 (40.068),
+# 2 MiB Chip RAM, no Fast RAM (ROM: the two 256 KB A1200 dumps 391773-01/391774-01 merged word-interleaved and byte-swapped) - with the same emulated A2065 (Zorro II Ethernet) on FS-UAE's slirp NAT as the A500 machine
+# (tools/fsuae/a500-2mb-fast-net.fs-uae). A real A1200 has no Zorro slots; the emulator autoconfigures the card anyway.
+# Selected with NET_CONF=a1200-net.fs-uae NET_FAST=0 in tools/run-fsuae-net.sh.
+[config]
+amiga_model = A1200
+kickstart_file = $HOME/Documents/FS-UAE/Kickstarts/kick31-40.068-a1200.rom
+chip_memory = 2048
+slow_memory = 0
+fast_memory = 0
+accuracy = 1
+floppy_drive_count = 1
+window_width = 640
+window_height = 512
+fullscreen = 0
+video_sync = 0
+zoom = auto
+network_card = a2065
